@@ -37,16 +37,70 @@ fn critic_comparison_preserves_signed_constant_and_sparse_observations() {
     assert!(!svg.contains(">step 4,"));
 }
 
-#[test]
-fn invalid_vectors_fail_before_any_svg_is_emitted() {
+fn copy_fixture(tag: &str) -> std::path::PathBuf {
     let src = common::repo_root().join("fixtures/limbic-critic/objective");
-    let dir = common::temp_dir("invalid-critic");
+    let dir = common::temp_dir(tag);
     fs::create_dir_all(dir.join("channels")).unwrap();
     fs::copy(src.join("bundle.json"), dir.join("bundle.json")).unwrap();
     for entry in fs::read_dir(src.join("channels")).unwrap() {
         let file = entry.unwrap();
         fs::copy(file.path(), dir.join("channels").join(file.file_name())).unwrap();
     }
+    dir
+}
+
+#[test]
+fn metrics_and_auxiliary_traces_use_their_own_steps() {
+    let dir = copy_fixture("independent-critic-step");
+    let manifest = dir.join("bundle.json");
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    let mut auxiliary = doc["channels"]["simple-objective"].clone();
+    auxiliary["kind"] = "modulator_trace".into();
+    auxiliary["columns"]["labels"][0] = "additional_reading".into();
+    auxiliary["path"] = "channels/aux.npz".into();
+    doc["channels"]["aux"] = auxiliary;
+    doc["producers"]["simple"]["metadata"]["config"] =
+        serde_json::json!({"note": "x".repeat(180), "tail_setting": 23});
+    common::write_meta(&manifest, doc);
+    common::write_npz_raw(
+        &dir.join("channels/simple-objective.npz"),
+        &[
+            common::RawMember {
+                name: "t".into(),
+                descr: "<i8".into(),
+                shape: vec![1],
+                data: 4_i64.to_le_bytes().to_vec(),
+            },
+            common::RawMember {
+                name: "values".into(),
+                descr: "<f8".into(),
+                shape: vec![1, 1],
+                data: 2.5_f64.to_le_bytes().to_vec(),
+            },
+        ],
+    );
+    fs::copy(
+        dir.join("channels/simple-objective.npz"),
+        dir.join("channels/aux.npz"),
+    )
+    .unwrap();
+    let out = render(&dir, &["simple"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let svg = String::from_utf8(out.stdout).unwrap();
+    assert!(svg.contains("aux / additional_reading"));
+    assert!(svg.contains("tail_setting"));
+    assert!(!svg.contains(&"x".repeat(70)));
+    assert_eq!(svg.matches("cx=\"382.91\"").count(), 2);
+    assert_eq!(svg.matches("step 4, value 2.5").count(), 2);
+}
+
+#[test]
+fn invalid_vectors_fail_before_any_svg_is_emitted() {
+    let dir = copy_fixture("invalid-critic");
     for (bad, reason) in [(f64::NAN, "finite"), (-0.25, "outside")] {
         common::write_npz_raw(
             &dir.join("channels/simple-modulators.npz"),

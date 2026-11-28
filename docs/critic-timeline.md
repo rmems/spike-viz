@@ -14,6 +14,11 @@ Record each configuration as a producer named `limbic-critic`. Set `component` t
 
 Write each observed `ModulatorVector` to a `modulator_trace` series with unit `unitless`. Name the four columns `dopamine`, `serotonin`, `acetylcholine`, and `norepinephrine` in their stored order. For optional rewards or objectives, add a `metrics` series with the same producer ID, original labels, units and sample steps. Each series can have its own sampling cadence. The renderer checks the known bounds for `SimpleCritic` and `TDCritic`. Custom critics use their observed ranges.
 
+At least one modulator series must contain the complete four-field vector.
+Additional modulator series use their recorded labels, units, and ranges.
+Each metric lane displays its own observed range. Read its limits when
+comparing magnitudes across configurations.
+
 ## Fixture provenance
 
 The recorder calls limbic-critic 0.3.0 at `9bf0c79f5a47fac9c5b921dd9011b013d1ae52bb` for both `SimpleCritic` and `TDCritic` (alpha 0.2). It records after each observation at steps 0, 2, 5, 7 and 11. The timebase uses a 1 ms display interval. Both configurations are deterministic. At step 5 the TD critic records negative dopamine and the simple critic records zero. Serotonin stays constant at 0.5 in both recordings.
