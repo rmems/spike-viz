@@ -216,25 +216,37 @@ impl Timeline {
     }
 
     fn heading(&mut self, title: &str) {
-        self.y += 34;
-        writeln!(
-            self.body,
-            r#"<text x="24" y="{}" font-size="22">{}</text>"#,
-            self.y,
-            xml(title)
-        )
-        .unwrap();
+        self.wrapped_text(title, 22, 34);
     }
 
     fn caption(&mut self, text: &str) {
-        self.y += 22;
-        writeln!(
-            self.body,
-            r#"<text x="24" y="{}">{}</text>"#,
-            self.y,
-            xml(text)
-        )
-        .unwrap();
+        self.wrapped_text(text, 14, 22);
+    }
+
+    fn wrapped_text(&mut self, text: &str, font_size: usize, line_height: usize) {
+        // Budget one em per character, including full-width labels. Break long
+        // identifiers on a UTF-8 boundary when no whitespace is available.
+        let columns = (920 - 2 * 24) / font_size;
+        for mut rest in text.lines() {
+            while !rest.is_empty() {
+                let end = match rest.char_indices().nth(columns) {
+                    Some((limit, _)) => rest[..limit]
+                        .rfind(char::is_whitespace)
+                        .filter(|&index| index > 0)
+                        .unwrap_or(limit),
+                    None => rest.len(),
+                };
+                self.y += line_height;
+                writeln!(
+                    self.body,
+                    r#"<text x="24" y="{}" font-size="{font_size}">{}</text>"#,
+                    self.y,
+                    xml(&rest[..end])
+                )
+                .unwrap();
+                rest = rest[end..].trim_start();
+            }
+        }
     }
 
     fn series(&mut self, id: &str, series: &Series, critic_scale: bool) {
@@ -322,7 +334,7 @@ impl Timeline {
         writeln!(self.body, r#"<text x="92" y="{0}">0</text><text x="492" y="{0}" text-anchor="middle">step</text><text x="892" y="{0}" text-anchor="end">{1}</text>"#, self.y, self.last_step).unwrap();
         let h = self.y + 15;
         format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="920" height="{h}" viewBox="0 0 920 {h}"><title>Recorded experiment timeline</title><rect width="100%" height="100%" fill="#11202d"/><g font-family="sans-serif" font-size="14" fill="#eef6fa">{}</g></svg>"##,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="920" height="{h}" style="max-width:100%;height:auto" viewBox="0 0 920 {h}"><title>Recorded experiment timeline</title><rect width="100%" height="100%" fill="#11202d"/><g font-family="sans-serif" font-size="14" fill="#eef6fa">{}</g></svg>"##,
             self.body
         )
     }
@@ -331,4 +343,26 @@ impl Timeline {
 fn xml(text: &str) -> String {
     text.chars().filter(|&c| matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}'))
         .collect::<String>().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Timeline;
+
+    #[test]
+    fn long_notes_and_unbroken_unicode_labels_advance_the_plot() {
+        let mut plot = Timeline {
+            body: String::new(),
+            y: 0,
+            last_step: 1,
+        };
+        plot.caption(&format!("{} tail<&>", "測".repeat(70)));
+        assert_eq!(plot.y, 44);
+        assert!(plot.body.contains(&format!(">{}</text>", "測".repeat(62))));
+        assert!(plot
+            .body
+            .contains(&format!(">{} tail&lt;&amp;&gt;</text>", "測".repeat(8))));
+        plot.heading(&"W".repeat(80));
+        assert_eq!(plot.y, 44 + 3 * 34);
+    }
 }
