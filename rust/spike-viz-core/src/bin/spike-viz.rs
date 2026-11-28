@@ -1,19 +1,15 @@
-//! Thin parity-bridge CLI for the Rust-first spike-viz core.
-//!
-//! Intentionally minimal (`render` only): the library is the reusable core,
-//! and this binary exists so the documented Rust/Python parity gates
-//! (see `docs/rust-migration.md` and `tests/test_rust_parity.py`) can run
-//! the Rust render end-to-end. No live UI, no video, no GPU requirement.
+//! CPU rendering CLI for spike exports and recorded experiment bundles.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use spike_viz_core::{load_axon_export, render_raster, write_png, SemanticReport};
 
-const USAGE: &str = "spike-viz (Rust core) — render axon-encoder spike exports to CPU rasters
+const USAGE: &str = "spike-viz (Rust core) — render spike rasters and recorded timelines
 
 USAGE:
     spike-viz render <CASE_DIR> [--out <PNG>] [--scale <N>] [--report <JSON>]
+    spike-viz timeline <BUNDLE_DIR> <PRODUCER_ID>   (writes SVG to stdout)
 
 ARGS:
     <CASE_DIR>      Export case directory holding meta.json + spikes.npz
@@ -26,7 +22,7 @@ OPTIONS:
     --report <JSON> Write the semantic parity report (events, grid geometry,
                     peak, final intensities) as JSON. Must differ from --out.
 
-At least one of --out / --report is required. Rendering is CPU-only.";
+The render command requires at least one of --out / --report. Rendering is CPU-only.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -76,6 +72,17 @@ struct RenderArgs {
 }
 
 fn run(args: &[String]) -> Result<(), CliError> {
+    if args.first().is_some_and(|arg| arg == "timeline") {
+        let [_, dir, producer] = args else {
+            return Err(usage("expected timeline <BUNDLE_DIR> <PRODUCER_ID>"));
+        };
+        let svg = spike_viz_core::bundle::ExperimentBundle::open(dir)
+            .and_then(|bundle| spike_viz_core::timeline::render_timeline(&bundle, producer))
+            .map_err(|err| CliError::Spike(spike_viz_core::SpikeIOError::io(err.to_string())))?;
+        use std::io::Write;
+        std::io::stdout().lock().write_all(svg.as_bytes())?;
+        return Ok(());
+    }
     let parsed = parse_args(args)?;
     let case = load_axon_export(&parsed.case_dir)?;
     let raster = render_raster(

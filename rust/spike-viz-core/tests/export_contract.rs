@@ -367,7 +367,7 @@ fn optional_stimulus_detected_when_present() {
     let npy = npy_bytes("<f4", false, &[2], &data);
     std::fs::write(&stim, npy).expect("write stimulus");
     let case = load_axon_export(&dir).unwrap();
-    assert_eq!(case.stimulus_path, Some(stim));
+    assert_eq!(case.stimulus_path, Some(stim.canonicalize().unwrap()));
 }
 
 #[test]

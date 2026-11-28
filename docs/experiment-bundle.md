@@ -28,6 +28,9 @@ Provenance and source metadata are not a channel. They are required parts
 of the manifest. The schema has no sibling-crate types in it: a channel is
 a kind (semantic role) plus a layout (on-disk shape), and nothing more.
 
+See [Recorded neuromod timelines](neuromod-timeline.md) for a producer-backed
+fixture and the Rust command that plots its state, modulator and spike channels.
+
 ## Layout on disk
 
 ```text

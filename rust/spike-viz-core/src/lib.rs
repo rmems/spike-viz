@@ -54,6 +54,7 @@ mod io;
 mod meta;
 mod render;
 mod report;
+pub mod timeline;
 
 pub use error::SpikeIOError;
 pub use events::SpikeEvents;
