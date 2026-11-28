@@ -93,9 +93,37 @@ fn metrics_and_auxiliary_traces_use_their_own_steps() {
     let svg = String::from_utf8(out.stdout).unwrap();
     assert!(svg.contains("aux / additional_reading"));
     assert!(svg.contains("tail_setting"));
-    assert!(!svg.contains(&"x".repeat(70)));
+    let (description, visible) = svg.split_once("</desc>").unwrap();
+    assert!(description.contains(&"x".repeat(180)));
+    assert!(!visible.contains(&"x".repeat(70)));
     assert_eq!(svg.matches("cx=\"382.91\"").count(), 2);
     assert_eq!(svg.matches("step 4, value 2.5").count(), 2);
+}
+
+#[test]
+fn concentration_series_can_share_the_canonical_field_names() {
+    let dir = copy_fixture("critic-concentration");
+    let manifest = dir.join("bundle.json");
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    let mut extra = doc["channels"]["simple-modulators"].clone();
+    extra["unit"] = "nM".into();
+    extra["path"] = "channels/concentration.npz".into();
+    doc["channels"]["concentration"] = extra;
+    fs::copy(
+        dir.join("channels/simple-modulators.npz"),
+        dir.join("channels/concentration.npz"),
+    )
+    .unwrap();
+    common::write_meta(&manifest, doc);
+    let out = render(&dir, &["simple"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8(out.stdout)
+        .unwrap()
+        .contains("concentration / dopamine (nM)"));
 }
 
 #[test]
