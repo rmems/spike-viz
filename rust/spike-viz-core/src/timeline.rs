@@ -1,5 +1,6 @@
 //! Offline, step-aligned views of recorded experiment-bundle channels.
 use std::fmt::Write;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::bundle::{BundleError, ChannelKind, Columns, ExperimentBundle, Series};
 
@@ -112,15 +113,15 @@ impl Timeline {
 
     fn wrapped_text(&mut self, text: &str, font_size: usize, line_height: usize) {
         // Budget one em per character, including full-width labels. Break long
-        // identifiers on a UTF-8 boundary when no whitespace is available.
+        // identifiers between displayed characters when no whitespace is available.
         let columns = (920 - 2 * 24) / font_size;
         for mut rest in text.lines() {
             while !rest.is_empty() {
-                let end = match rest.char_indices().nth(columns) {
+                let end = match rest.grapheme_indices(true).nth(columns) {
                     Some((limit, _)) => rest[..limit]
-                        .rfind(char::is_whitespace)
-                        .filter(|&index| index > 0)
-                        .unwrap_or(limit),
+                        .grapheme_indices(true)
+                        .rfind(|(_, g)| g.chars().all(char::is_whitespace))
+                        .map_or(limit, |(offset, g)| offset + g.len()),
                     None => rest.len(),
                 };
                 self.y += line_height;
@@ -131,7 +132,7 @@ impl Timeline {
                     xml(&rest[..end])
                 )
                 .unwrap();
-                rest = rest[end..].trim_start();
+                rest = &rest[end..];
             }
         }
     }
@@ -247,5 +248,7 @@ mod tests {
             .contains(&format!(">{} tail&lt;&amp;&gt;</text>", "測".repeat(8))));
         plot.heading(&"W".repeat(80));
         assert_eq!(plot.y, 44 + 3 * 34);
+        plot.caption(&format!("{}ก์z", "a".repeat(61)));
+        assert!(plot.body.contains("ก์</text>"));
     }
 }
