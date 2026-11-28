@@ -29,6 +29,11 @@ pub fn render_timeline(
             .as_deref()
             .unwrap_or("component unspecified")
     ));
+    plot.caption(match producer.synthetic {
+        Some(true) => "Synthetic recording",
+        Some(false) => "Producer recording",
+        None => "Recording origin unspecified",
+    });
     plot.caption(&format!(
         "version {}   ·   commit {}   ·   seed {}",
         producer.version.as_deref().unwrap_or("unknown"),
@@ -44,6 +49,9 @@ pub fn render_timeline(
         }
         match channel.kind {
             ChannelKind::StateTrace | ChannelKind::ModulatorTrace => {
+                if let Some(description) = &channel.description {
+                    plot.caption(description);
+                }
                 let series = bundle.load_series(id)?;
                 plot.series(id, &series);
             }

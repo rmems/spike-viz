@@ -18,6 +18,8 @@ fn lif_recording_preserves_steps_neuron_ids_and_channel_labels() {
     let svg = String::from_utf8(output.stdout).unwrap();
     assert!(svg.contains("a897cc91f7e97efb465d41247fa907e2c1f2332d"));
     assert!(svg.contains("N 2   ·   T 16"));
+    assert!(svg.contains("Producer recording"));
+    assert!(svg.contains("after integrate, before check_fire"));
     for name in ["dopamine", "serotonin", "acetylcholine", "norepinephrine"] {
         assert!(svg.contains(&format!("modulators / {name} (unitless)")));
     }

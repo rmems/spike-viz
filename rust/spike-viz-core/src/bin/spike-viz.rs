@@ -80,7 +80,9 @@ fn run(args: &[String]) -> Result<(), CliError> {
             .and_then(|bundle| spike_viz_core::timeline::render_timeline(&bundle, producer))
             .map_err(|err| CliError::Spike(spike_viz_core::SpikeIOError::io(err.to_string())))?;
         use std::io::Write;
-        std::io::stdout().lock().write_all(svg.as_bytes())?;
+        let mut stdout = std::io::stdout().lock();
+        stdout.write_all(svg.as_bytes())?;
+        stdout.flush()?;
         return Ok(());
     }
     let parsed = parse_args(args)?;
