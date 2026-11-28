@@ -151,15 +151,19 @@ impl Timeline {
                         .map_or(limit, |(offset, g)| offset + g.len()),
                     None => rest.len(),
                 };
+                let (line, remaining) = rest.split_at(end);
+                rest = remaining;
+                if line.trim().is_empty() {
+                    continue;
+                }
                 self.y += line_height;
                 writeln!(
                     self.body,
                     r#"<text x="24" y="{}" font-size="{font_size}">{}</text>"#,
                     self.y,
-                    xml(&rest[..end])
+                    xml(line)
                 )
                 .unwrap();
-                rest = &rest[end..];
             }
         }
     }
@@ -281,5 +285,8 @@ mod tests {
         assert_eq!(plot.y, 44 + 3 * 34);
         plot.caption(&format!("{}ก์z", "a".repeat(61)));
         assert!(plot.body.contains("ก์</text>"));
+        let before = plot.y;
+        plot.caption(&format!("{} {}", "a".repeat(62), "b".repeat(62)));
+        assert_eq!(plot.y - before, 2 * 22);
     }
 }
