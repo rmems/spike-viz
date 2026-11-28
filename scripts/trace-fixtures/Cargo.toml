@@ -1,0 +1,12 @@
+[package]
+name = "trace-fixtures"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Producer code is needed only to regenerate the checked-in recordings.
+[workspace]
+
+[dependencies]
+neuromod = { git = "https://github.com/Limen-Neural/neuromod", rev = "a897cc91f7e97efb465d41247fa907e2c1f2332d" }
+spike-viz-core = { path = "../../rust/spike-viz-core" }

@@ -16,6 +16,7 @@ serde = { version = "1", features = ["derive"] }
 # best-effort), so dt_seconds read from meta.json / bundle.json is bit-exact.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
+unicode-segmentation = "1"
 
 [lib]
 name = "spike_viz_core"
