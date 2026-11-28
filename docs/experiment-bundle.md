@@ -30,6 +30,8 @@ a kind (semantic role) plus a layout (on-disk shape), and nothing more.
 
 See [Recorded neuromod timelines](neuromod-timeline.md) for a producer-backed
 fixture and the Rust command that plots its state, modulator and spike channels.
+See [Compare recorded limbic-critic configurations](critic-timeline.md) for
+modulator and objective measurements on a shared step axis.
 
 ## Layout on disk
 

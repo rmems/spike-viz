@@ -275,6 +275,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "limbic-critic"
+version = "0.3.0"
+source = "git+https://github.com/Limen-Neural/limbic-critic?rev=9bf0c79f5a47fac9c5b921dd9011b013d1ae52bb#9bf0c79f5a47fac9c5b921dd9011b013d1ae52bb"
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -706,7 +711,9 @@ checksum = "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109"
 name = "trace-fixtures"
 version = "0.1.0"
 dependencies = [
+ "limbic-critic",
  "neuromod",
+ "serde_json",
  "spike-viz-core",
 ]
 
