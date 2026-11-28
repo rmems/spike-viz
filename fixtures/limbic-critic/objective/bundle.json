@@ -1,0 +1,104 @@
+{
+  "bundle_version": "1.0",
+  "channels": {
+    "simple-modulators": {
+      "columns": {
+        "index": "label",
+        "labels": [
+          "dopamine",
+          "serotonin",
+          "acetylcholine",
+          "norepinephrine"
+        ]
+      },
+      "kind": "modulator_trace",
+      "layout": "series",
+      "path": "channels/simple-modulators.npz",
+      "producer": "simple",
+      "time": "step",
+      "unit": "unitless"
+    },
+    "simple-objective": {
+      "columns": {
+        "index": "label",
+        "labels": [
+          "objective"
+        ]
+      },
+      "kind": "metrics",
+      "layout": "series",
+      "path": "channels/simple-objective.npz",
+      "producer": "simple",
+      "time": "step",
+      "unit": "unitless"
+    },
+    "td-modulators": {
+      "columns": {
+        "index": "label",
+        "labels": [
+          "dopamine",
+          "serotonin",
+          "acetylcholine",
+          "norepinephrine"
+        ]
+      },
+      "kind": "modulator_trace",
+      "layout": "series",
+      "path": "channels/td-modulators.npz",
+      "producer": "td",
+      "time": "step",
+      "unit": "unitless"
+    },
+    "td-objective": {
+      "columns": {
+        "index": "label",
+        "labels": [
+          "objective"
+        ]
+      },
+      "kind": "metrics",
+      "layout": "series",
+      "path": "channels/td-objective.npz",
+      "producer": "td",
+      "time": "step",
+      "unit": "unitless"
+    }
+  },
+  "dimensions": {
+    "n_neurons": 1,
+    "n_steps": 12
+  },
+  "extensions": {},
+  "format": "spike-viz.experiment-bundle",
+  "producers": {
+    "simple": {
+      "component": "SimpleCritic",
+      "git_sha": "9bf0c79f5a47fac9c5b921dd9011b013d1ae52bb",
+      "metadata": {
+        "config": {}
+      },
+      "name": "limbic-critic",
+      "seed": null,
+      "synthetic": false,
+      "version": "0.3.0"
+    },
+    "td": {
+      "component": "TDCritic",
+      "git_sha": "9bf0c79f5a47fac9c5b921dd9011b013d1ae52bb",
+      "metadata": {
+        "config": {
+          "alpha": 0.2
+        }
+      },
+      "name": "limbic-critic",
+      "seed": null,
+      "synthetic": false,
+      "version": "0.3.0"
+    }
+  },
+  "requires": [],
+  "timebase": {
+    "convention": "sampling",
+    "dt_seconds": 0.001
+  }
+}
