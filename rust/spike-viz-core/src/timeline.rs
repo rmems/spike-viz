@@ -1,21 +1,45 @@
 //! Offline, step-aligned views of recorded experiment-bundle channels.
+mod critic;
+
 use std::fmt::Write;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::bundle::{BundleError, ChannelKind, Columns, ExperimentBundle, Series};
 
-/// Render the selected neuromod producer's recorded channels as a standalone SVG.
+/// Render one recorded producer as a standalone SVG.
 pub fn render_timeline(
     bundle: &ExperimentBundle,
     producer_id: &str,
 ) -> Result<String, BundleError> {
+    render_timelines(bundle, &[producer_id])
+}
+
+/// Compare runs recorded on the same bundle timebase, in the requested order.
+pub fn render_timelines(
+    bundle: &ExperimentBundle,
+    ids: &[impl AsRef<str>],
+) -> Result<String, BundleError> {
+    if ids.is_empty() {
+        return Err(BundleError::Invalid("select at least one producer".into()));
+    }
     let mut plot = Timeline::new(bundle);
+    for id in ids {
+        draw_producer(&mut plot, bundle, id.as_ref())?;
+    }
+    Ok(plot.finish())
+}
+
+fn draw_producer(
+    plot: &mut Timeline,
+    bundle: &ExperimentBundle,
+    producer_id: &str,
+) -> Result<(), BundleError> {
     let producer = bundle
         .manifest()
         .producers
         .get(producer_id)
         .ok_or_else(|| BundleError::Invalid(format!("unknown producer {producer_id:?}")))?;
-    if producer.name != "neuromod" {
+    if !matches!(producer.name.as_str(), "neuromod" | "limbic-critic") {
         return Err(BundleError::Invalid(format!(
             "unsupported timeline producer {:?}",
             producer.name
@@ -43,6 +67,9 @@ pub fn render_timeline(
             .seed
             .map_or_else(|| "unspecified".into(), |seed| seed.to_string())
     ));
+    if producer.name == "limbic-critic" {
+        return critic::draw(plot, bundle, producer_id, producer);
+    }
     let mut rendered = false;
     for (id, channel) in &bundle.manifest().channels {
         if channel.producer != producer_id {
@@ -54,7 +81,7 @@ pub fn render_timeline(
                     plot.caption(description);
                 }
                 let series = bundle.load_series(id)?;
-                plot.series(id, &series);
+                plot.series(id, &series, false);
             }
             ChannelKind::SpikeEvents => {
                 let events = bundle.load_spike_events(id)?;
@@ -75,7 +102,7 @@ pub fn render_timeline(
             "producer {producer_id:?} has no timeline channels"
         )));
     }
-    Ok(plot.finish())
+    Ok(())
 }
 
 struct Timeline {
@@ -93,7 +120,7 @@ impl Timeline {
             last_step: dims.n_steps - 1,
         };
         plot.caption(&format!(
-            "steps 0–{}   ·   dt {} s ({})   ·   N {}   ·   T {}",
+            "steps 0–{}   ·   dt {} s ({})   ·   bundle N {}   ·   T {}",
             plot.last_step,
             bundle.timebase().dt_seconds,
             bundle.timebase().convention.as_str(),
@@ -141,7 +168,7 @@ impl Timeline {
         }
     }
 
-    fn series(&mut self, id: &str, series: &Series) {
+    fn series(&mut self, id: &str, series: &Series, critic_scale: bool) {
         for col in 0..series.n_columns() {
             let signal = match series.columns() {
                 Columns::Neurons(ids) => format!("neuron {}", ids[col]),
@@ -152,11 +179,15 @@ impl Timeline {
                 .iter()
                 .enumerate()
                 .map(|(i, &t)| (t, series.sample(i)[col]));
-            let range = points
-                .clone()
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (_, v)| {
-                    (lo.min(v), hi.max(v))
-                });
+            let range = if critic_scale {
+                (if signal == "dopamine" { -1.0 } else { 0.0 }, 1.0)
+            } else {
+                points
+                    .clone()
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (_, v)| {
+                        (lo.min(v), hi.max(v))
+                    })
+            };
             self.lane(
                 &format!(
                     "{id} / {signal} ({})",

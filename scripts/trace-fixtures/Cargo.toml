@@ -8,5 +8,7 @@ publish = false
 [workspace]
 
 [dependencies]
+limbic-critic = { git = "https://github.com/Limen-Neural/limbic-critic", rev = "9bf0c79f5a47fac9c5b921dd9011b013d1ae52bb" }
+serde_json = "1"
 neuromod = { git = "https://github.com/Limen-Neural/neuromod", rev = "a897cc91f7e97efb465d41247fa907e2c1f2332d" }
 spike-viz-core = { path = "../../rust/spike-viz-core" }

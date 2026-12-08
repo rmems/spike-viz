@@ -9,7 +9,7 @@ const USAGE: &str = "spike-viz (Rust core) — render spike rasters and recorded
 
 USAGE:
     spike-viz render <CASE_DIR> [--out <PNG>] [--scale <N>] [--report <JSON>]
-    spike-viz timeline <BUNDLE_DIR> <PRODUCER_ID>   (writes SVG to stdout)
+    spike-viz timeline <BUNDLE_DIR> <PRODUCER_ID>...   (writes SVG to stdout)
 
 ARGS:
     <CASE_DIR>      Export case directory holding meta.json + spikes.npz
@@ -73,11 +73,14 @@ struct RenderArgs {
 
 fn run(args: &[String]) -> Result<(), CliError> {
     if args.first().is_some_and(|arg| arg == "timeline") {
-        let [_, dir, producer] = args else {
-            return Err(usage("expected timeline <BUNDLE_DIR> <PRODUCER_ID>"));
+        let [_, dir, producers @ ..] = args else {
+            return Err(usage("expected timeline <BUNDLE_DIR> <PRODUCER_ID>..."));
         };
+        if producers.is_empty() {
+            return Err(usage("expected a producer ID"));
+        }
         let svg = spike_viz_core::bundle::ExperimentBundle::open(dir)
-            .and_then(|bundle| spike_viz_core::timeline::render_timeline(&bundle, producer))
+            .and_then(|bundle| spike_viz_core::timeline::render_timelines(&bundle, producers))
             .map_err(|err| CliError::Spike(spike_viz_core::SpikeIOError::io(err.to_string())))?;
         use std::io::Write;
         let mut stdout = std::io::stdout().lock();
