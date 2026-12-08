@@ -1,0 +1,65 @@
+{
+  "bundle_version": "1.0",
+  "channels": {
+    "membrane": {
+      "columns": {
+        "index": "neuron",
+        "neuron_ids": [
+          0,
+          1
+        ]
+      },
+      "description": "membrane_potential after integrate, before check_fire",
+      "kind": "state_trace",
+      "layout": "series",
+      "path": "channels/membrane.npz",
+      "producer": "lif",
+      "time": "step"
+    },
+    "modulators": {
+      "columns": {
+        "index": "label",
+        "labels": [
+          "dopamine",
+          "serotonin",
+          "acetylcholine",
+          "norepinephrine"
+        ]
+      },
+      "kind": "modulator_trace",
+      "layout": "series",
+      "path": "channels/modulators.npz",
+      "producer": "lif",
+      "time": "step",
+      "unit": "unitless"
+    },
+    "spikes": {
+      "kind": "spike_events",
+      "layout": "events",
+      "path": "channels/spikes.npz",
+      "producer": "lif",
+      "time": "step"
+    }
+  },
+  "dimensions": {
+    "n_neurons": 2,
+    "n_steps": 16
+  },
+  "extensions": {},
+  "format": "spike-viz.experiment-bundle",
+  "producers": {
+    "lif": {
+      "component": "LifNeuron",
+      "git_sha": "a897cc91f7e97efb465d41247fa907e2c1f2332d",
+      "name": "neuromod",
+      "seed": null,
+      "synthetic": false,
+      "version": "0.7.0"
+    }
+  },
+  "requires": [],
+  "timebase": {
+    "convention": "sampling",
+    "dt_seconds": 0.001
+  }
+}
