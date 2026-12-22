@@ -38,6 +38,12 @@ malformed checkpoints fail with a nonzero exit and no JSON report.
   `[block, expert]` pairs from `list_experts`. Safetensors supplies manifest
   **candidates**, including groups and their original weight kinds, even
   `unknown`. A router alone does not establish expert presence.
+- `moe_omitted` explains when the report skips GGUF enumeration. Before
+  calling the eager 0.3.0 API, the adapter budgets one pair per tensor or
+  per outermost slice for tensors of rank two or higher, whichever is larger.
+  If this upper bound exceeds 1,000,000 pairs the inventory still renders.
+  The estimate includes dense tensors, so it can overcount. A skipped
+  summary leaves expert presence unknown.
 
 ## Digest convention
 
@@ -53,15 +59,19 @@ names from `CheckpointSource.files`. For each file feed, in order,
 
 The root directory is excluded. Opening the pinned sharded directory or
 its index yields `d87e9af444c4d26fcd1450cf67b342496fb192189531b20c1c64577fb7bbe9e0`.
-If the parser cannot name all inspected shards, inspection fails to avoid
-publishing a partial digest.
+Use UTF-8 filenames for the index and shards. If the parser cannot name all
+inspected shards, inspection fails to avoid publishing a partial digest.
 
 ## Experiment bundles
 
-`--attach <BUNDLE_DIR> <NEW_DIR>` opens an existing experiment, reads its
-channels into memory and writes a separate bundle. Use an absent or empty
-destination. Unknown manifest fields, unsupported layouts and conflicting
-producer or channel IDs fail the copy. The source stays unchanged.
+`--attach <BUNDLE_DIR> <NEW_DIR>` copies the original channel payloads byte
+for byte, preserving float64 spike amplitudes. It validates the copy in a
+temporary directory beside the destination before publishing it. Choose an
+absent or empty directory outside the source bundle with a writable parent.
+Unknown manifest fields, unsupported layouts and conflicting producer or
+channel IDs fail the copy.
+To attach a different checkpoint, start from the original experiment.
+The source stays unchanged.
 
 In Rust, pass `CheckpointReport::inspect(path)?` to
 `builder.contribute(&report)?` on an existing `BundleBuilder`. The

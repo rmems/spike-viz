@@ -14,10 +14,11 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::bundle::{
-    BundleAdapter, BundleBuilder, BundleError, ChannelKind, ChannelLayout, ChannelSpec,
-    ExperimentBundle, Producer, BUNDLE_VERSION,
+    BundleAdapter, BundleBuilder, BundleError, ChannelKind, ChannelSpec, ExperimentBundle,
+    Producer, BUNDLE_VERSION,
 };
 
+const CHECKPOINT: &str = "checkpoint";
 const PARSER: &str = "engram-parser";
 const VERSION: &str = "0.3.0";
 
@@ -60,9 +61,7 @@ impl CheckpointReport {
             "metadata": metadata,
             "tensors": inventory(&checkpoint),
         });
-        if let Some(summary) = expert_evidence(&checkpoint) {
-            report["moe"] = summary;
-        }
+        add_expert_evidence(&mut report, &checkpoint);
         Ok(Self(report))
     }
 
@@ -79,6 +78,11 @@ impl CheckpointReport {
                 "checkpoint attachment needs a fully understood bundle manifest".into(),
             ));
         }
+        if source.channel(CHECKPOINT).is_some() {
+            return Err(BundleError::Invalid(
+                "source bundle already has a checkpoint channel. Use the original bundle.".into(),
+            ));
+        }
         let mut builder = BundleBuilder::new(manifest.timebase, manifest.dimensions)?;
         for (id, producer) in &manifest.producers {
             builder.add_producer(id, producer.clone())?;
@@ -86,32 +90,8 @@ impl CheckpointReport {
         for (namespace, value) in &manifest.extensions {
             builder.add_extension(namespace, value.clone())?;
         }
-        for (id, channel) in &manifest.channels {
-            let spec = ChannelSpec {
-                kind: channel.kind.clone(),
-                producer: channel.producer.clone(),
-                description: channel.description.clone(),
-            };
-            match &channel.layout {
-                ChannelLayout::Events { .. } => {
-                    builder.add_spike_events(id, spec, source.load_spike_events(id)?)?
-                }
-                ChannelLayout::Series { .. } => {
-                    builder.add_series(id, spec, source.load_series(id)?)?
-                }
-                ChannelLayout::Document { .. } => {
-                    builder.add_document(id, spec, source.load_document(id)?)?
-                }
-                ChannelLayout::Unsupported { reason, .. } => {
-                    return Err(BundleError::ChannelUnsupported {
-                        id: id.clone(),
-                        reason: reason.clone(),
-                    })
-                }
-            }
-        }
         builder.contribute(self)?;
-        builder.write(out)
+        builder.write_attachment(source, out.as_ref())
     }
 
     pub fn document(&self) -> &Value {
@@ -126,7 +106,7 @@ impl BundleAdapter for CheckpointReport {
         bundle.add_producer(PARSER, producer)?;
         // A static checkpoint has no sampling interval or neuron grid.
         bundle.add_document(
-            "checkpoint",
+            CHECKPOINT,
             ChannelSpec::new(ChannelKind::Diagnostics, PARSER),
             self.0.clone(),
         )
@@ -177,19 +157,17 @@ fn inventory(checkpoint: &AnyCheckpoint) -> Vec<Value> {
 
 // Replace this bridge with engram-parser's unified topology API when released
 // (rmems/engram-parser#128). Only relay the two sources of evidence in 0.3.0.
-fn expert_evidence(checkpoint: &AnyCheckpoint) -> Option<Value> {
+fn add_expert_evidence(report: &mut Value, checkpoint: &AnyCheckpoint) {
     if let Some(layout) = checkpoint.as_gguf() {
-        let experts = list_experts(layout);
-        return (!experts.is_empty()).then(|| {
-            json!({
-                "evidence": "list_experts",
-                "block_expert_pairs": experts,
-            })
-        });
+        add_gguf_experts(report, layout, 1_000_000);
+        return;
     }
-    let candidates = &checkpoint.as_safetensors()?.manifest().candidates;
+    let Some(st) = checkpoint.as_safetensors() else {
+        return;
+    };
+    let candidates = &st.manifest().candidates;
     if candidates.expert_tensors.is_empty() {
-        return None;
+        return;
     }
     let groups: Vec<_> = candidates
         .expert_groups
@@ -204,12 +182,39 @@ fn expert_evidence(checkpoint: &AnyCheckpoint) -> Option<Value> {
             })
         })
         .collect();
-    Some(json!({
+    report["moe"] = json!({
         "evidence": "safetensors manifest candidates",
         "expert_tensors": candidates.expert_tensors,
         "router_tensors": candidates.router_tensors,
         "expert_groups": groups,
-    }))
+    });
+}
+
+fn add_gguf_experts(report: &mut Value, layout: &engram_parser::GgufLayout, budget: usize) {
+    // 0.3.0 eagerly allocates up to one pair per tensor or one per
+    // outermost slice for stacked weights. Bound all tensors without
+    // guessing which names the parser classifies as expert weights.
+    let mut remaining = budget;
+    for tensor in layout.tensors.values() {
+        let upper_bound = match tensor.dims.as_slice() {
+            [_, .., outer] => (*outer).max(1),
+            _ => 1,
+        };
+        let Some(next) = remaining.checked_sub(upper_bound) else {
+            report["moe_omitted"] = json!(format!(
+                "GGUF expert enumeration could exceed {budget} pairs"
+            ));
+            return;
+        };
+        remaining = next;
+    }
+    let experts = list_experts(layout);
+    if !experts.is_empty() {
+        report["moe"] = json!({
+            "evidence": "list_experts",
+            "block_expert_pairs": experts,
+        });
+    }
 }
 
 // See docs/checkpoints.md for the framed multi-file digest. Only use names
@@ -229,7 +234,16 @@ fn digest(source: &CheckpointSource) -> io::Result<String> {
 }
 
 fn hash_file(hash: &mut Sha256, root: &Path, name: &str) -> io::Result<()> {
-    let mut file = File::open(root.join(name))?;
+    // 0.3.0 can recover a non-UTF-8 path internally but only exposes
+    // its display name. A literal replacement character is valid UTF-8.
+    let path = root.join(name);
+    if name.contains(char::REPLACEMENT_CHARACTER) && !path.try_exists()? {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("cannot hash {name:?}: shard and index filenames must be UTF-8"),
+        ));
+    }
+    let mut file = File::open(path)?;
     let size = file.metadata()?.len();
     hash.update((name.len() as u64).to_le_bytes());
     hash.update(name.as_bytes());
@@ -240,4 +254,32 @@ fn hash_file(hash: &mut Sha256, root: &Path, name: &str) -> io::Result<()> {
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gguf_budget_applies_across_tensors_before_enumeration() {
+        let checkpoint = open_checkpoint(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/engram-parser/experts.gguf"),
+        )
+        .unwrap();
+        let layout = checkpoint.as_gguf().unwrap();
+        // Three projections of three slices each, even though the parser
+        // ultimately deduplicates the nine insertions to three pairs.
+        let mut report = json!({});
+        add_gguf_experts(&mut report, layout, 8);
+        assert!(report.get("moe").is_none());
+        assert!(report["moe_omitted"].as_str().unwrap().contains("8 pairs"));
+
+        let mut report = json!({});
+        add_gguf_experts(&mut report, layout, 9);
+        assert_eq!(
+            report["moe"]["block_expert_pairs"],
+            json!([[0, 0], [0, 1], [0, 2]])
+        );
+        assert!(report.get("moe_omitted").is_none());
+    }
 }

@@ -172,10 +172,8 @@ mod inspect {
     fn attach_preserves_experiment_and_matches_feature_off_fixture() {
         let src = "fixtures/neuromod/lif";
         let original = ExperimentBundle::open(common::repo_root().join(src)).unwrap();
-        let dst = common::temp_dir("checkpoint").join("attached");
-        if dst.exists() {
-            fs::remove_dir_all(&dst).unwrap();
-        }
+        let scratch = tempfile::tempdir().unwrap();
+        let dst = scratch.path().join("attached");
         let path = "fixtures/engram-parser/experts.safetensors";
         let doc = report(
             cli(path)
@@ -208,7 +206,123 @@ mod inspect {
             .output()
             .unwrap();
         assert!(!duplicate.status.success());
+        assert!(String::from_utf8_lossy(&duplicate.stderr).contains("already has a checkpoint"));
         assert!(!dst.join("duplicate").exists());
+    }
+
+    #[test]
+    fn attachment_rejects_destinations_inside_the_source_before_copying() {
+        let scratch = tempfile::tempdir().unwrap();
+        let src = scratch.path().join("source");
+        let empty = src.join("empty");
+        fs::create_dir_all(&empty).unwrap();
+        fs::copy(
+            common::repo_root().join("fixtures/neuromod/lif/bundle.json"),
+            src.join("bundle.json"),
+        )
+        .unwrap();
+        for dst in [&src, &empty, &src.join("new")] {
+            let output = cli("fixtures/engram-parser/dense.gguf")
+                .arg("--attach")
+                .arg(&src)
+                .arg(dst)
+                .output()
+                .unwrap();
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("outside the source bundle"));
+        }
+        assert!(!src.join("new").exists());
+        assert!(empty.read_dir().unwrap().next().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_shard_names_fail_explicitly() {
+        use std::os::unix::ffi::OsStrExt;
+        let scratch = tempfile::tempdir().unwrap();
+        let name = std::ffi::OsStr::from_bytes(b"shard-\xff.safetensors");
+        fs::copy(
+            common::repo_root().join("fixtures/engram-parser/experts.safetensors"),
+            scratch.path().join(name),
+        )
+        .unwrap();
+        let output = cli(scratch.path().to_str().unwrap()).output().unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("filenames must be UTF-8"));
+    }
+
+    #[test]
+    fn literal_replacement_character_in_utf8_shard_name_is_supported() {
+        let scratch = tempfile::tempdir().unwrap();
+        let name = "shard-\u{fffd}.safetensors";
+        fs::copy(
+            common::repo_root().join("fixtures/engram-parser/experts.safetensors"),
+            scratch.path().join(name),
+        )
+        .unwrap();
+        let doc = report(cli(scratch.path().to_str().unwrap()).output().unwrap());
+        assert_eq!(doc["caption"]["files"], json!([name]));
+    }
+
+    #[test]
+    fn attachment_preserves_float64_amplitudes_and_validates_before_publish() {
+        use common::{write_npz_raw, RawMember};
+        let scratch = tempfile::tempdir().unwrap();
+        let src = scratch.path().join("source");
+        let dst = scratch.path().join("out");
+        let fixture = common::repo_root().join("fixtures/neuromod/lif");
+        fs::create_dir_all(src.join("channels")).unwrap();
+        for file in [
+            "bundle.json",
+            "channels/membrane.npz",
+            "channels/modulators.npz",
+        ] {
+            fs::copy(fixture.join(file), src.join(file)).unwrap();
+        }
+        let spikes = src.join("channels/spikes.npz");
+        let write_events = |step: i64| {
+            let member = |name: &str, dtype: &str, bytes: [u8; 8]| RawMember {
+                name: name.into(),
+                descr: dtype.into(),
+                shape: vec![1],
+                data: bytes.to_vec(),
+            };
+            write_npz_raw(
+                &spikes,
+                &[
+                    member("t", "<i8", step.to_le_bytes()),
+                    member("neuron_id", "<i8", 0i64.to_le_bytes()),
+                    member("amp", "<f8", (1.0 + f64::EPSILON).to_le_bytes()),
+                ],
+            );
+        };
+        let attach = || {
+            cli("fixtures/engram-parser/dense.gguf")
+                .arg("--attach")
+                .arg(&src)
+                .arg(&dst)
+                .output()
+                .unwrap()
+        };
+
+        // Bounds checks still apply to the copied bytes, even after earlier
+        // payloads have been staged. Both kinds of destination remain usable.
+        write_events(i64::MAX);
+        assert!(!attach().status.success());
+        assert!(!dst.exists());
+        fs::create_dir(&dst).unwrap();
+        assert!(!attach().status.success());
+        assert!(dst.read_dir().unwrap().next().is_none());
+
+        write_events(0);
+        let original = fs::read(&spikes).unwrap();
+        report(attach());
+        let copied = dst.join("channels/spikes.npz");
+        assert_eq!(fs::read(&copied).unwrap(), original);
+        assert_eq!(fs::read(&spikes).unwrap(), original);
+        assert!(!attach().status.success());
+        assert_eq!(fs::read(copied).unwrap(), original);
     }
 
     #[test]
