@@ -36,7 +36,12 @@ fn main() -> ExitCode {
         }
         #[cfg(feature = "engram-parser")]
         Err(CliError::Published { path, error }) => {
-            eprintln!("error: bundle published at {path}, but checkpoint report delivery to stdout failed: {error}");
+            use std::io::Write;
+            // stderr may share the same closed pipe as stdout.
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "error: bundle published at {path}, but checkpoint report delivery to stdout failed: {error}"
+            );
             ExitCode::from(3)
         }
         Err(CliError::Spike(err)) => {
@@ -132,9 +137,32 @@ fn write_checkpoint_json(document: &serde_json::Value) -> std::io::Result<()> {
     use std::io::Write;
 
     let mut stdout = std::io::stdout().lock();
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        check_stdout_handle(stdout.as_raw_handle())?;
+    }
     serde_json::to_writer_pretty(&mut stdout, document)?;
     writeln!(stdout)?;
     stdout.flush()
+}
+
+#[cfg(all(feature = "engram-parser", windows))]
+fn check_stdout_handle(handle: std::os::windows::io::RawHandle) -> std::io::Result<()> {
+    if handle.is_null() || handle == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotConnected,
+            "missing stdout handle",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(all(test, feature = "engram-parser", windows))]
+#[test]
+fn absent_stdout_handles_are_delivery_errors() {
+    assert!(check_stdout_handle(std::ptr::null_mut()).is_err());
+    assert!(check_stdout_handle(windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE).is_err());
 }
 
 fn run(args: &[String]) -> Result<(), CliError> {

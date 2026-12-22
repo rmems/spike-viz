@@ -13,6 +13,8 @@ default = []
 engram-parser = [
     "dep:cap-std", "dep:engram-parser", "dep:exacl", "dep:rustix", "dep:sha2",
     "dep:tempfile", "dep:windows-sys",
+    # Preserve opaque extension and producer numbers during attachment.
+    "serde_json/arbitrary_precision",
 ]
 
 [dependencies]

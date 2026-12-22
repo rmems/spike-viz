@@ -235,6 +235,72 @@ mod inspect {
     }
 
     #[test]
+    fn closed_stdout_and_stderr_preserve_publication_status() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dst = scratch.path().join("published");
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let status = cli("fixtures/engram-parser/dense.gguf")
+            .args(["--attach", "fixtures/neuromod/lif"])
+            .arg(&dst)
+            .stderr(writer.try_clone().unwrap())
+            .stdout(writer)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(3));
+        ExperimentBundle::open(dst)
+            .unwrap()
+            .load_document("checkpoint")
+            .unwrap();
+    }
+
+    #[test]
+    fn bundle_rejects_out_of_range_time_even_with_precise_json_numbers() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = common::repo_root().join("fixtures/neuromod/lif/bundle.json");
+        let manifest = fs::read_to_string(path).unwrap().replace("0.001", "1e999");
+        fs::write(scratch.path().join("bundle.json"), manifest).unwrap();
+        let err = ExperimentBundle::open(scratch.path()).unwrap_err();
+        assert!(err.to_string().contains("dt_seconds"));
+    }
+
+    #[test]
+    fn attachment_preserves_large_numbers_in_opaque_metadata() {
+        let scratch = tempfile::tempdir().unwrap();
+        let src = scratch.path().join("experiment");
+        let dst = scratch.path().join("published");
+        let fixture = common::repo_root().join("fixtures/neuromod/lif");
+        fs::create_dir_all(src.join("channels")).unwrap();
+        for name in ["membrane.npz", "modulators.npz", "spikes.npz"] {
+            let channel = std::path::Path::new("channels").join(name);
+            fs::copy(fixture.join(&channel), src.join(channel)).unwrap();
+        }
+        // Write literals directly so the fixture setup cannot round either number.
+        let manifest = fs::read_to_string(fixture.join("bundle.json"))
+            .unwrap()
+            .replace(
+                r#""extensions": {}"#,
+                r#""extensions": {"sample": 18446744073709551617}"#,
+            )
+            .replace(
+                r#""lif": {"#,
+                r#""lif": {"metadata": {"value": 1.234567890123456789},"#,
+            );
+        fs::write(src.join("bundle.json"), manifest).unwrap();
+        report(
+            cli("fixtures/engram-parser/dense.gguf")
+                .arg("--attach")
+                .arg(&src)
+                .arg(&dst)
+                .output()
+                .unwrap(),
+        );
+        let saved = fs::read_to_string(dst.join("bundle.json")).unwrap();
+        assert!(saved.contains("18446744073709551617"));
+        assert!(saved.contains("1.234567890123456789"));
+    }
+
+    #[test]
     fn attach_returns_the_published_bundle_with_readable_channels() {
         use spike_viz_core::checkpoint::CheckpointReport;
         let scratch = tempfile::tempdir().unwrap();

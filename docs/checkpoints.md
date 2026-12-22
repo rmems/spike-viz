@@ -91,7 +91,7 @@ filesystem cannot provide this guarantee. If interrupted before publication,
 retry with the same destination.
 
 If the CLI publishes the bundle but cannot write or flush the report to
-stdout, it exits with status 3 and prints the published path to stderr.
+stdout, it exits with status 3 and prints the published path if stderr is available.
 Read the saved `checkpoint` document there instead of retrying the attachment.
 
 Unknown manifest fields, unsupported layouts and conflicting producer or

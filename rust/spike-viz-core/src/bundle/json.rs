@@ -164,7 +164,9 @@ pub(crate) fn positive_uint(value: &Value, path: &str) -> Result<u64, BundleErro
 /// A finite number `> 0` (integers are accepted as exact floats).
 pub(crate) fn positive_number(value: &Value, path: &str) -> Result<f64, BundleError> {
     let number = match value {
-        Value::Number(number) => number.as_f64().expect("serde_json numbers are finite"),
+        Value::Number(number) => number
+            .as_f64()
+            .ok_or_else(|| invalid(path, "must fit a finite number"))?,
         other => {
             return Err(invalid(
                 path,

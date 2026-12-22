@@ -34,6 +34,9 @@ pub(super) fn create_wrapper(parent: &Path) -> io::Result<(File, tempfile::Named
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
         .open(parent)?;
+    // The caller already checked the canonical parent for containment.
+    // Pin that exact path before creating or publishing anything below it.
+    verify_parent(&root, parent)?;
     require_persistent_acls(&root)?;
     let wrapper = tempfile::Builder::new()
         .disable_cleanup(true)
@@ -42,6 +45,39 @@ pub(super) fn create_wrapper(parent: &Path) -> io::Result<(File, tempfile::Named
         })?;
     // Keep the parent pinned while the writer uses the wrapper path.
     Ok((root, wrapper))
+}
+
+fn verify_parent(root: &File, expected: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
+
+    let mut buffer = vec![0u16; 512];
+    loop {
+        // SAFETY: the handle is live and the size is in UTF-16 units.
+        let n = unsafe {
+            GetFinalPathNameByHandleW(
+                root.as_raw_handle(),
+                buffer.as_mut_ptr(),
+                buffer.len() as u32,
+                0,
+            )
+        } as usize;
+        if n == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if n >= buffer.len() {
+            buffer.resize(n + 1, 0);
+            continue;
+        }
+        let actual = std::ffi::OsString::from_wide(&buffer[..n]);
+        if Path::new(&actual) != expected {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "attachment parent changed after the source containment check",
+            ));
+        }
+        return Ok(());
+    }
 }
 
 fn require_persistent_acls(dir: &File) -> io::Result<()> {
@@ -246,12 +282,23 @@ mod tests {
     }
 
     #[test]
+    fn parent_verification_requires_the_checked_directory() {
+        let scratch = tempfile::tempdir().unwrap();
+        let parent = scratch.path().canonicalize().unwrap();
+        let other = parent.join("other");
+        std::fs::create_dir(&other).unwrap();
+        let (root, _guard) = create_wrapper(&parent).unwrap();
+        let err = verify_parent(&root, &other).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
     fn staging_parent_handle_keeps_its_ancestor_in_place() {
         let scratch = tempfile::tempdir().unwrap();
         let ancestor = scratch.path().join("ancestor");
         let parent = ancestor.join("parent");
         std::fs::create_dir_all(&parent).unwrap();
-        let (root, guard) = create_wrapper(&parent).unwrap();
+        let (root, guard) = create_wrapper(&parent.canonicalize().unwrap()).unwrap();
         let renamed = scratch.path().join("renamed");
         assert!(std::fs::rename(&ancestor, &renamed).is_err());
         drop(guard);
@@ -262,7 +309,7 @@ mod tests {
     #[test]
     fn wrapper_is_locked_and_only_its_private_access_rule_is_inherited() {
         let scratch = tempfile::tempdir().unwrap();
-        let (_root, guard) = create_wrapper(scratch.path()).unwrap();
+        let (_root, guard) = create_wrapper(&scratch.path().canonicalize().unwrap()).unwrap();
         let wrapper = guard.path().to_owned();
         check_acl(guard.as_file(), true);
         let bundle = tempfile::tempdir_in(&wrapper).unwrap();
