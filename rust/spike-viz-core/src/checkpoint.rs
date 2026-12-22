@@ -1,7 +1,7 @@
 //! Read-only checkpoint inspection. Only producing the static document needs
 //! engram-parser. Any bundle reader can load it with `load_document`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io;
 use std::path::Path;
@@ -61,7 +61,7 @@ impl CheckpointReport {
             "metadata": metadata,
             "tensors": inventory(&checkpoint),
         });
-        add_expert_evidence(&mut report, &checkpoint);
+        add_expert_evidence(&mut report, checkpoint);
         Ok(Self(report))
     }
 
@@ -157,9 +157,9 @@ fn inventory(checkpoint: &AnyCheckpoint) -> Vec<Value> {
 
 // Replace this bridge with engram-parser's unified topology API when released
 // (rmems/engram-parser#128). Only relay the two sources of evidence in 0.3.0.
-fn add_expert_evidence(report: &mut Value, checkpoint: &AnyCheckpoint) {
-    if let Some(layout) = checkpoint.as_gguf() {
-        add_gguf_experts(report, layout, 1_000_000);
+fn add_expert_evidence(report: &mut Value, checkpoint: AnyCheckpoint) {
+    if let AnyCheckpoint::Gguf(backend) = checkpoint {
+        add_gguf_experts(report, backend.into_layout(), 1_000_000);
         return;
     }
     let Some(st) = checkpoint.as_safetensors() else {
@@ -190,25 +190,38 @@ fn add_expert_evidence(report: &mut Value, checkpoint: &AnyCheckpoint) {
     });
 }
 
-fn add_gguf_experts(report: &mut Value, layout: &engram_parser::GgufLayout, budget: usize) {
-    // 0.3.0 eagerly allocates up to one pair per tensor or one per
-    // outermost slice for stacked weights. Bound all tensors without
-    // guessing which names the parser classifies as expert weights.
+fn add_gguf_experts(report: &mut Value, mut layout: engram_parser::GgufLayout, budget: usize) {
+    // In 0.3.0 list_experts takes the union of independent tensor results.
+    // Reuse the owned layout one entry at a time so dense tensors cost no
+    // pairs. Only the parser decides which names represent experts.
+    // Preflight the whole directory first so the omission reason doesn't
+    // depend on hash map order. Stacked weights emit at most one pair per
+    // outermost slice, other tensors at most one pair.
+    if layout
+        .tensors
+        .values()
+        .any(|tensor| matches!(tensor.dims.as_slice(), [_, .., outer] if *outer > budget))
+    {
+        report["moe_omitted"] = json!(format!(
+            "GGUF expert enumeration could exceed {budget} pairs in one tensor"
+        ));
+        return;
+    }
+    let mut experts = BTreeSet::new();
     let mut remaining = budget;
-    for tensor in layout.tensors.values() {
-        let upper_bound = match tensor.dims.as_slice() {
-            [_, .., outer] => (*outer).max(1),
-            _ => 1,
-        };
-        let Some(next) = remaining.checked_sub(upper_bound) else {
+    for (name, tensor) in std::mem::take(&mut layout.tensors) {
+        layout.tensors.insert(name, tensor);
+        let pairs = list_experts(&layout);
+        layout.tensors.clear();
+        let Some(next) = remaining.checked_sub(pairs.len()) else {
             report["moe_omitted"] = json!(format!(
-                "GGUF expert enumeration could exceed {budget} pairs"
+                "GGUF expert enumeration exceeded {budget} pairs before deduplication"
             ));
             return;
         };
         remaining = next;
+        experts.extend(pairs);
     }
-    let experts = list_experts(layout);
     if !experts.is_empty() {
         report["moe"] = json!({
             "evidence": "list_experts",
@@ -260,20 +273,33 @@ fn hash_file(hash: &mut Sha256, root: &Path, name: &str) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    fn fixture_layout(name: &str) -> engram_parser::GgufLayout {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/engram-parser");
+        engram_parser::GgufBackend::open(dir.join(name))
+            .unwrap()
+            .into_layout()
+    }
+
     #[test]
-    fn gguf_budget_applies_across_tensors_before_enumeration() {
-        let checkpoint = open_checkpoint(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/engram-parser/experts.gguf"),
-        )
-        .unwrap();
-        let layout = checkpoint.as_gguf().unwrap();
+    fn gguf_budget_bounds_each_call_and_total_enumeration() {
         // Three projections of three slices each, even though the parser
         // ultimately deduplicates the nine insertions to three pairs.
-        let mut report = json!({});
-        add_gguf_experts(&mut report, layout, 8);
-        assert!(report.get("moe").is_none());
-        assert!(report["moe_omitted"].as_str().unwrap().contains("8 pairs"));
+        for budget in [2, 8] {
+            let mut report = json!({});
+            add_gguf_experts(&mut report, fixture_layout("experts.gguf"), budget);
+            assert!(report.get("moe").is_none());
+            assert!(report["moe_omitted"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("{budget} pairs")));
+        }
+    }
 
+    #[test]
+    fn dense_tensors_do_not_consume_the_expert_budget() {
+        // Only tensor directory entries participate in list_experts.
+        let mut layout = fixture_layout("experts.gguf");
+        layout.tensors.extend(fixture_layout("dense.gguf").tensors);
         let mut report = json!({});
         add_gguf_experts(&mut report, layout, 9);
         assert_eq!(

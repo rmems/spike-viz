@@ -39,11 +39,11 @@ malformed checkpoints fail with a nonzero exit and no JSON report.
   **candidates**, including groups and their original weight kinds, even
   `unknown`. A router alone does not establish expert presence.
 - `moe_omitted` explains when the report skips GGUF enumeration. Before
-  calling the eager 0.3.0 API, the adapter budgets one pair per tensor or
-  per outermost slice for tensors of rank two or higher, whichever is larger.
-  If this upper bound exceeds 1,000,000 pairs the inventory still renders.
-  The estimate includes dense tensors, so it can overcount. A skipped
-  summary leaves expert presence unknown.
+  each call to the eager 0.3.0 API, the adapter checks that a tensor of
+  rank two or higher has at most 1,000,000 outermost slices. Across calls
+  it allows up to 1,000,000 parser-reported pairs before deduplication.
+  Dense tensors contribute no pairs. If either limit is exceeded, the
+  inventory still renders and expert presence remains unknown.
 
 ## Digest convention
 
