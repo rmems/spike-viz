@@ -29,6 +29,15 @@ pub struct CheckpointReport(Value);
 impl CheckpointReport {
     /// Inspect an immutable checkpoint. GGUF is loaded into memory by 0.3.0.
     pub fn inspect(path: &str) -> Result<Self, BundleError> {
+        // Format detection reads a prefix from every non-directory input.
+        // Opening a FIFO here could wait indefinitely for a writer.
+        let info = std::fs::metadata(path)
+            .map_err(|err| BundleError::Invalid(format!("checkpoint {path:?}: {err}")))?;
+        if !info.is_file() && !info.is_dir() {
+            return Err(BundleError::Invalid(format!(
+                "checkpoint {path:?}: expected a regular file or directory"
+            )));
+        }
         let checkpoint = open_checkpoint(path)
             .map_err(|err| BundleError::Invalid(format!("checkpoint {path:?}: {err}")))?;
         let source = checkpoint.source();

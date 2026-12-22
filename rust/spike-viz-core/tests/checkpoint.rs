@@ -336,6 +336,25 @@ mod inspect {
         assert_eq!(fs::read(copied).unwrap(), original);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn special_files_are_rejected_before_format_detection() {
+        use spike_viz_core::checkpoint::CheckpointReport;
+        use std::os::unix::net::UnixListener;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("input.gguf");
+        let _socket = UnixListener::bind(&path).unwrap();
+        let path = path.to_str().unwrap();
+        let expected = "expected a regular file or directory";
+        let err = CheckpointReport::inspect(path).unwrap_err();
+        assert!(err.to_string().contains(expected));
+        let output = cli(path).output().unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(expected));
+    }
+
     #[test]
     fn missing_malformed_and_incomplete_inputs_fail_without_a_report() {
         let dir = common::temp_dir("invalid-checkpoint");

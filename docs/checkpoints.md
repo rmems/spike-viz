@@ -14,7 +14,8 @@ cargo run --features engram-parser -- checkpoint fixtures/engram-parser/experts.
 ```
 
 Use a GGUF file, a Safetensors file, a Safetensors index, or a directory
-that the parser can resolve. Keep input files unchanged throughout inspection.
+that the parser can resolve. The supplied path must resolve to a regular file
+or directory. Keep input files unchanged throughout inspection.
 Hashing streams all input bytes in a separate pass. **GGUF requires memory
 for the full file** because 0.3.0 loads it for expert enumeration. The CLI
 warns on stderr before opening any regular input of at least 256 MiB.
