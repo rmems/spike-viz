@@ -1,0 +1,52 @@
+{
+  "caption": {
+    "files": [
+      "experts.safetensors"
+    ],
+    "format": "safetensors",
+    "index": null,
+    "parser": "engram-parser",
+    "path": "fixtures/engram-parser/experts.safetensors",
+    "sha256": "8dfb6511a11aec1cd405d4ce7a8499834383952be11d0331fa433e645aed6e69",
+    "version": "0.3.0"
+  },
+  "metadata": {},
+  "moe": {
+    "evidence": "safetensors manifest candidates",
+    "expert_groups": [
+      {
+        "expert_indices": [
+          0
+        ],
+        "group": "model.layers.0.moe",
+        "layer_hint": 0,
+        "tensors": [
+          "model.layers.0.moe.experts.0.adapter.weight"
+        ],
+        "weight_kinds": [
+          "unknown"
+        ]
+      }
+    ],
+    "expert_tensors": [
+      "model.layers.0.moe.experts.0.adapter.weight"
+    ],
+    "router_tensors": []
+  },
+  "tensors": [
+    {
+      "bytes": 8,
+      "dtype": "F16",
+      "labels": [
+        "moe_expert_candidate"
+      ],
+      "name": "model.layers.0.moe.experts.0.adapter.weight",
+      "packing/storage": "unpacked",
+      "shape": [
+        2,
+        2
+      ],
+      "source": "experts.safetensors"
+    }
+  ]
+}

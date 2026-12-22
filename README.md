@@ -28,6 +28,13 @@ cargo run --bin spike-viz -- render fixtures/axon-encoder/rate/shared_sine_v1 \
 pytest tests/test_rust_parity.py -q          # Rust/Python semantic parity gate
 ```
 
+For a CPU [checkpoint inventory and provenance report](docs/checkpoints.md),
+enable the optional `engram-parser` feature. Saved reports open in a default build.
+
+```bash
+cargo run --features engram-parser -- checkpoint fixtures/engram-parser/experts.gguf
+```
+
 [RM-1924]: https://linear.app/rpd-34/issue/RM-1924/rustcore-establish-rust-first-spike-viz-with-python-parity-bridge
 
 ## Install

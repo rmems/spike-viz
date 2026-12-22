@@ -47,6 +47,8 @@
 //! [axon-encoder]: https://github.com/Limen-Neural/axon-encoder
 
 pub mod bundle;
+#[cfg(feature = "engram-parser")]
+pub mod checkpoint;
 mod error;
 mod events;
 mod export;

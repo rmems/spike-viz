@@ -222,7 +222,12 @@ fn require_dt_seconds(
             Some(value) => value as f64,
             None => match number.as_i64() {
                 Some(value) => value as f64,
-                None => number.as_f64().expect("serde_json numbers are finite"),
+                None => number.as_f64().ok_or_else(|| {
+                    SpikeIOError::Invalid(format!(
+                        "{}: 'dt_seconds' must fit a finite number",
+                        path.display()
+                    ))
+                })?,
             },
         },
         _ => {

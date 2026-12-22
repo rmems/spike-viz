@@ -1,5 +1,8 @@
 //! Bundle reader ([`ExperimentBundle`]) and writer ([`BundleBuilder`]).
 
+#[cfg(feature = "engram-parser")]
+mod attachment;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
@@ -34,6 +37,10 @@ const CHANNEL_DIR: &str = "channels";
 pub struct ExperimentBundle {
     root: PathBuf,
     manifest: BundleManifest,
+    // Retain the exact validated input for lossless attachment, without
+    // reopening a potentially changed manifest later.
+    #[cfg(feature = "engram-parser")]
+    raw_manifest: std::sync::Arc<str>,
 }
 
 impl ExperimentBundle {
@@ -65,7 +72,12 @@ impl ExperimentBundle {
         })?;
         let manifest = BundleManifest::from_json(&value)
             .map_err(|e| e.context(&manifest_path.display().to_string()))?;
-        Ok(Self { root, manifest })
+        Ok(Self {
+            root,
+            manifest,
+            #[cfg(feature = "engram-parser")]
+            raw_manifest: text.into(),
+        })
     }
 
     /// Resolved bundle directory.
@@ -216,6 +228,12 @@ enum Payload {
     Events(SpikeEvents),
     Series(Series),
     Document(Value),
+    #[cfg(feature = "engram-parser")]
+    Copy {
+        root: std::sync::Arc<cap_std::fs::Dir>,
+        source: PathBuf,
+        layout: ChannelLayout,
+    },
 }
 
 /// Assembles a bundle in memory, validating every channel as it is added,
@@ -375,6 +393,8 @@ impl BundleBuilder {
             .iter()
             .map(|(id, (spec, payload))| {
                 let layout = match payload {
+                    #[cfg(feature = "engram-parser")]
+                    Payload::Copy { layout, .. } => layout.clone(),
                     Payload::Events(_) => ChannelLayout::Events {
                         path: payload_path(id, LayoutKind::Events),
                     },
@@ -417,7 +437,14 @@ impl BundleBuilder {
     /// directory that opens as a bundle. Output is deterministic (sorted
     /// keys, fixed archive timestamps).
     pub fn write<P: AsRef<Path>>(&self, dir: P) -> Result<ExperimentBundle, BundleError> {
-        let dir = dir.as_ref();
+        self.write_with_manifest(dir.as_ref(), write_json)
+    }
+
+    fn write_with_manifest(
+        &self,
+        dir: &Path,
+        write_manifest: impl FnOnce(&Path, &Value) -> Result<(), BundleError>,
+    ) -> Result<ExperimentBundle, BundleError> {
         if self.producers.is_empty() {
             return Err(BundleError::Invalid(
                 "a bundle needs at least one producer".to_string(),
@@ -435,12 +462,24 @@ impl BundleBuilder {
                 .expect("written layouts are supported");
             let path = dir.join(relative);
             match payload {
+                #[cfg(feature = "engram-parser")]
+                Payload::Copy { root, source, .. } => {
+                    // Constrain resolution at open time and read only through
+                    // that handle. New files inherit the private stage ACL.
+                    let mut input = root.open(source)?.into_std();
+                    if !input.metadata()?.is_file() {
+                        return Err(BundleError::Invalid(format!(
+                            "channel {id:?} payload is not a regular file"
+                        )));
+                    }
+                    io::copy(&mut input, &mut File::create_new(&path)?)?;
+                }
                 Payload::Events(events) => write_events(&path, events)?,
                 Payload::Series(series) => write_series(&path, series)?,
                 Payload::Document(document) => write_json(&path, document)?,
             }
         }
-        write_json(&dir.join(BUNDLE_MANIFEST_FILE), &manifest.to_json())?;
+        write_manifest(&dir.join(BUNDLE_MANIFEST_FILE), &manifest.to_json())?;
         ExperimentBundle::open(dir)
     }
 

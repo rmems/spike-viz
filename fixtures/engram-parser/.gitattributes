@@ -1,0 +1,4 @@
+*.npz binary
+*.gguf binary
+*.safetensors binary
+*.json text eol=lf
