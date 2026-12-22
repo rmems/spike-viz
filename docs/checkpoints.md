@@ -77,6 +77,15 @@ as raw JSON, including numeric precision. Both builds validate the manifest
 with the same reader. The writer publishes the entire bundle
 with one rename. Choose a path outside the source bundle with an existing,
 writable parent. The destination must not exist, even as an empty directory.
+
+**Mounts and aliases.** Use a destination that is physically separate from
+the source tree. The writer checks canonical paths. On Unix it also compares
+the source root's device and inode with each visible destination ancestor.
+A bind mount of a source subdirectory such as `channels/` can hide the
+source root from that check. Such destinations are unsupported and can
+create files inside the original experiment. Choose a sibling of the
+original bundle under a trusted parent and keep the mount layout stable.
+
 On Unix the staged and published directory is owner-only. The resolved
 parent and every ancestor must belong to the caller or root. Group- or
 world-writable directories must have the sticky bit set, as on a typical
@@ -99,7 +108,7 @@ Read the saved `checkpoint` document there instead of retrying the attachment.
 Unknown manifest fields, unsupported layouts and conflicting producer or
 channel IDs fail the copy.
 To attach a different checkpoint, start from the original experiment.
-The source stays unchanged.
+Attachment leaves the original manifest and channel payloads unchanged.
 
 In Rust, pass `CheckpointReport::inspect(path)?` to
 `builder.contribute(&report)?` on an existing `BundleBuilder`. The
