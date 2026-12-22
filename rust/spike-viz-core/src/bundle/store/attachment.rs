@@ -103,7 +103,10 @@ impl BundleBuilder {
         })?;
         // Check both the staging parent and any existing destination
         // (which may itself be a link into the original experiment).
-        if parent.canonicalize()?.starts_with(source.root())
+        // On Windows canonicalize also supplies the extended-length drive or
+        // UNC prefix. Build both paths under this same resolved parent.
+        let parent = parent.canonicalize()?;
+        if parent.starts_with(source.root())
             || (existing && out.canonicalize()?.starts_with(source.root()))
         {
             return Err(BundleError::Invalid(
@@ -115,8 +118,12 @@ impl BundleBuilder {
                 "attachment destination must not already exist".into(),
             ));
         }
+        let name = out
+            .file_name()
+            .ok_or_else(|| BundleError::Invalid("expected a new output directory name".into()))?;
+        let out = parent.join(name);
         self.copy_channels_from(source)?;
-        let stage = private_stage(parent)?;
+        let stage = private_stage(&parent)?;
         let copy = self.write(stage.path())?;
         copy.validate_payloads()?;
         publish(stage.path(), &out)?;

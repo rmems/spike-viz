@@ -26,18 +26,34 @@ const VERSION: &str = "0.3.0";
 #[derive(Debug)]
 pub struct CheckpointReport(Value);
 
+fn validate_checkpoint_path(path: &str) -> Result<(), BundleError> {
+    // Format detection reads a prefix from every non-directory input.
+    // Opening a FIFO here could wait indefinitely for a writer.
+    let info = std::fs::metadata(path)
+        .map_err(|err| BundleError::Invalid(format!("checkpoint {path:?}: {err}")))?;
+    if !info.is_file() && !info.is_dir() {
+        return Err(BundleError::Invalid(format!(
+            "checkpoint {path:?}: expected a regular file or directory"
+        )));
+    }
+    // 0.3.0 reopens directory entries using display names. Check native
+    // names before parsing so two different entries cannot alias that way.
+    if info.is_dir() {
+        for entry in std::fs::read_dir(path)? {
+            if entry?.file_name().to_str().is_none() {
+                return Err(BundleError::Invalid(
+                    "checkpoint directory filenames must be UTF-8".into(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 impl CheckpointReport {
     /// Inspect an immutable checkpoint. GGUF is loaded into memory by 0.3.0.
     pub fn inspect(path: &str) -> Result<Self, BundleError> {
-        // Format detection reads a prefix from every non-directory input.
-        // Opening a FIFO here could wait indefinitely for a writer.
-        let info = std::fs::metadata(path)
-            .map_err(|err| BundleError::Invalid(format!("checkpoint {path:?}: {err}")))?;
-        if !info.is_file() && !info.is_dir() {
-            return Err(BundleError::Invalid(format!(
-                "checkpoint {path:?}: expected a regular file or directory"
-            )));
-        }
+        validate_checkpoint_path(path)?;
         let checkpoint = open_checkpoint(path)
             .map_err(|err| BundleError::Invalid(format!("checkpoint {path:?}: {err}")))?;
         let source = checkpoint.source();
@@ -204,32 +220,30 @@ fn add_gguf_experts(report: &mut Value, mut layout: engram_parser::GgufLayout, b
     // In 0.3.0 list_experts takes the union of independent tensor results.
     // Reuse the owned layout one entry at a time so dense tensors cost no
     // pairs. Only the parser decides which names represent experts.
-    // Preflight the whole directory first so the omission reason doesn't
-    // depend on hash map order. Stacked weights emit at most one pair per
-    // outermost slice, other tensors at most one pair.
-    if layout
-        .tensors
-        .values()
-        .any(|tensor| matches!(tensor.dims.as_slice(), [_, .., outer] if *outer > budget))
-    {
-        report["moe_omitted"] = json!(format!(
-            "GGUF expert enumeration could exceed {budget} pairs in one tensor"
-        ));
-        return;
-    }
     let mut experts = BTreeSet::new();
     let mut remaining = budget;
-    for (name, tensor) in std::mem::take(&mut layout.tensors) {
+    for (name, mut tensor) in std::mem::take(&mut layout.tensors) {
+        // 0.3.0 emits either zero pairs, one fixed pair, or one per outer
+        // slice. For an oversized tensor, two slices suffice to distinguish
+        // expansion from the two dimension-independent results. This only
+        // bounds the temporary layout passed to list_experts, never inventory.
+        let limited = match tensor.dims.as_mut_slice() {
+            [_, .., outer] if *outer > remaining && *outer > 2 => {
+                *outer = 2;
+                true
+            }
+            _ => false,
+        };
         layout.tensors.insert(name, tensor);
         let pairs = list_experts(&layout);
         layout.tensors.clear();
-        let Some(next) = remaining.checked_sub(pairs.len()) else {
+        if pairs.len() > remaining || (limited && pairs.len() > 1) {
             report["moe_omitted"] = json!(format!(
                 "GGUF expert enumeration exceeded {budget} pairs before deduplication"
             ));
             return;
-        };
-        remaining = next;
+        }
+        remaining -= pairs.len();
         experts.extend(pairs);
     }
     if !experts.is_empty() {
@@ -241,7 +255,7 @@ fn add_gguf_experts(report: &mut Value, mut layout: engram_parser::GgufLayout, b
 }
 
 // See docs/checkpoints.md for the framed multi-file digest. Only use names
-// resolved by the parser. Never rescan a directory or interpret the index.
+// resolved by the parser. Never discover shards or interpret the index here.
 fn digest(source: &CheckpointSource) -> io::Result<String> {
     let mut hash = Sha256::new();
     if source.kind == SourceKind::SingleFile {
@@ -310,12 +324,14 @@ mod tests {
         // Only tensor directory entries participate in list_experts.
         let mut layout = fixture_layout("experts.gguf");
         layout.tensors.extend(fixture_layout("dense.gguf").tensors);
+        // Exercise the same embedding above the nine-pair budget as well.
+        let embedding = layout.tensors.get_mut("token_embd.weight").unwrap();
+        *embedding.dims.last_mut().unwrap() = 10;
+        let expected = list_experts(&layout);
+        assert_eq!(expected, [(0, 0), (0, 1), (0, 2)]);
         let mut report = json!({});
         add_gguf_experts(&mut report, layout, 9);
-        assert_eq!(
-            report["moe"]["block_expert_pairs"],
-            json!([[0, 0], [0, 1], [0, 2]])
-        );
+        assert_eq!(report["moe"]["block_expert_pairs"], json!(expected));
         assert!(report.get("moe_omitted").is_none());
     }
 }

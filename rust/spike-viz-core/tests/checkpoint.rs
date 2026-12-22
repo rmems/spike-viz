@@ -210,6 +210,24 @@ mod inspect {
         assert!(!dst.join("duplicate").exists());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn attachment_publishes_beyond_max_path() {
+        let scratch = tempfile::tempdir().unwrap();
+        let parent = scratch.path().join("a".repeat(135)).join("b".repeat(135));
+        fs::create_dir_all(&parent).unwrap();
+        let dst = parent.join("attached");
+        let doc = report(
+            cli("fixtures/engram-parser/dense.gguf")
+                .args(["--attach", "fixtures/neuromod/lif"])
+                .arg(&dst)
+                .output()
+                .unwrap(),
+        );
+        let attached = ExperimentBundle::open(dst).unwrap();
+        assert_eq!(attached.load_document("checkpoint").unwrap(), doc);
+    }
+
     #[test]
     fn attachment_rejects_an_existing_empty_destination_without_writing() {
         let scratch = tempfile::tempdir().unwrap();
@@ -258,6 +276,13 @@ mod inspect {
         fs::copy(
             common::repo_root().join("fixtures/engram-parser/experts.safetensors"),
             scratch.path().join(name),
+        )
+        .unwrap();
+        // The display name already exists, so checking after the parser
+        // resolves its paths would be too late to detect the ambiguity.
+        fs::copy(
+            scratch.path().join(name),
+            scratch.path().join("shard-\u{fffd}.safetensors"),
         )
         .unwrap();
         let output = cli(scratch.path().to_str().unwrap()).output().unwrap();

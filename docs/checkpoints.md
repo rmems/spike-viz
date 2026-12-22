@@ -39,12 +39,13 @@ malformed checkpoints fail with a nonzero exit and no JSON report.
   `[block, expert]` pairs from `list_experts`. Safetensors supplies manifest
   **candidates**, including groups and their original weight kinds, even
   `unknown`. A router alone does not establish expert presence.
-- `moe_omitted` explains when the report skips GGUF enumeration. Before
-  each call to the eager 0.3.0 API, the adapter checks that a tensor of
-  rank two or higher has at most 1,000,000 outermost slices. Across calls
-  it allows up to 1,000,000 parser-reported pairs before deduplication.
-  Dense tensors contribute no pairs. If either limit is exceeded, the
-  inventory still renders and expert presence remains unknown.
+- `moe_omitted` explains when GGUF enumeration exceeds 1,000,000
+  parser-reported pairs before deduplication. If a tensor could exceed the
+  remaining budget, the adapter asks the 0.3.0 parser about at most two
+  outer slices. Only stacked weights can return two pairs from those slices.
+  Dense tensors consume no budget regardless of shape. If the limit is
+  exceeded, the full inventory still renders and expert presence remains
+  unknown.
 
 ## Digest convention
 
@@ -60,8 +61,10 @@ names from `CheckpointSource.files`. For each file feed, in order,
 
 The root directory is excluded. Opening the pinned sharded directory or
 its index yields `d87e9af444c4d26fcd1450cf67b342496fb192189531b20c1c64577fb7bbe9e0`.
-Use UTF-8 filenames for the index and shards. If the parser cannot name all
-inspected shards, inspection fails to avoid publishing a partial digest.
+Use UTF-8 filenames for the index and shards. For directory input every entry
+name must be UTF-8 because 0.3.0 reopens files by display name.
+If the parser cannot name all inspected shards, inspection fails to avoid
+publishing a partial digest.
 
 ## Experiment bundles
 
