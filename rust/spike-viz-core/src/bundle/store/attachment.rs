@@ -19,6 +19,10 @@ fn check_staging_parent(parent: &Path) -> io::Result<()> {
         dir.push(component);
         let info = dir.symlink_metadata()?;
         let trusted_owner = info.uid() == caller || info.uid() == 0;
+        // macOS extended grants can override POSIX modes, including on
+        // children that inherit the grant. Deny entries only restrict access.
+        #[cfg(target_os = "macos")]
+        let trusted_owner = trusted_owner && !exacl::getfacl(&dir, None)?.iter().any(|e| e.allow);
         let shared_writes = info.mode() & 0o022 != 0;
         let sticky = info.mode() & 0o1000 != 0;
         if !info.is_dir() || !trusted_owner || (shared_writes && !sticky) {
@@ -32,6 +36,17 @@ fn check_staging_parent(parent: &Path) -> io::Result<()> {
 }
 
 fn private_stage(parent: &Path) -> io::Result<tempfile::TempDir> {
+    if !cfg!(any(
+        windows,
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos"
+    )) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "private checkpoint staging is unavailable on this platform",
+        ));
+    }
     let builder = &mut tempfile::Builder::new();
     #[cfg(unix)]
     {
@@ -45,7 +60,7 @@ fn private_stage(parent: &Path) -> io::Result<tempfile::TempDir> {
 
 // The early existence check is only a diagnostic. A destination created
 // during validation must also be rejected by the rename itself.
-#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
 fn publish(stage: &Path, out: &Path) -> io::Result<()> {
     use rustix::fs::{renameat_with, RenameFlags, CWD};
     renameat_with(CWD, stage, CWD, out, RenameFlags::NOREPLACE)?;
@@ -61,7 +76,7 @@ use windows::publish;
     windows,
     target_os = "linux",
     target_os = "android",
-    target_vendor = "apple"
+    target_os = "macos"
 )))]
 fn publish(_stage: &Path, _out: &Path) -> io::Result<()> {
     Err(io::Error::new(
@@ -207,6 +222,20 @@ mod tests {
         set_mode(&shared, 0o1770);
         let stage = private_stage(&parent).unwrap();
         assert!(stage.path().is_dir());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn extended_grants_are_rejected_before_staging() {
+        use exacl::{AclEntry, Flag, Perm};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let parent = scratch.path().canonicalize().unwrap();
+        let grant = AclEntry::allow_user("root", Perm::READ, Flag::DIRECTORY_INHERIT);
+        exacl::setfacl(&[&parent], &[grant], None).unwrap();
+        let err = private_stage(&parent).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert!(parent.read_dir().unwrap().next().is_none());
     }
 
     #[cfg(unix)]

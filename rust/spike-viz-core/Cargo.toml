@@ -10,7 +10,10 @@ publish = false
 
 [features]
 default = []
-engram-parser = ["dep:engram-parser", "dep:rustix", "dep:sha2", "dep:tempfile", "dep:windows-sys"]
+engram-parser = [
+    "dep:engram-parser", "dep:exacl", "dep:rustix", "dep:sha2",
+    "dep:tempfile", "dep:windows-sys",
+]
 
 [dependencies]
 engram-parser = { version = "=0.3.0", optional = true, default-features = false, features = ["safetensors"] }
@@ -27,6 +30,9 @@ unicode-segmentation = "1"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1", features = ["fs", "process"], optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+exacl = { version = "0.13", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

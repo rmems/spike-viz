@@ -76,14 +76,15 @@ writable parent. The destination must not exist, even as an empty directory.
 On Unix the staged and published directory is owner-only. The resolved
 parent and every ancestor must belong to the caller or root. Group- or
 world-writable directories must have the sticky bit set, as on a typical
-`/tmp`. Choose a trusted location with these permissions before attaching.
+`/tmp`. On macOS, choose a path without extended access grants on the
+parent or its ancestors. These grants can override private mode bits.
 
 On Windows the writer creates a locked staging directory with access
 restricted to the current user from the start. The destination
 filesystem must support Windows access control lists.
 
 Publication requires a rename that refuses to replace an existing directory.
-Attachment supports Windows, Linux, Android and Apple platforms. It fails if the
+Attachment supports Windows, Linux, Android and macOS. It fails if the
 filesystem cannot provide this guarantee. If interrupted before publication,
 retry with the same destination.
 Unknown manifest fields, unsupported layouts and conflicting producer or
