@@ -130,18 +130,16 @@ impl BundleBuilder {
             .ok_or_else(|| BundleError::Invalid("expected a new output directory name".into()))?;
         let out = parent.join(name);
         self.copy_channels_from(source)?;
-        let stage = private_stage(&parent)?;
         #[cfg(windows)]
-        let (_guard, bundle_dir) = windows::prepare(stage.path())?;
+        let (_root, wrapper) = windows::create_wrapper(&parent)?;
+        #[cfg(windows)]
+        let stage = private_stage(wrapper.path())?;
         #[cfg(not(windows))]
-        let bundle_dir = stage.path().to_owned();
-
-        let copy = self.write(&bundle_dir)?;
+        let stage = private_stage(&parent)?;
+        let copy = self.write(stage.path())?;
         copy.validate_payloads()?;
-        publish(&bundle_dir, &out)?;
-        // Windows keeps the locked wrapper until publication completes.
-        // On Unix the stage itself moved, so disarm cleanup of its old path.
-        #[cfg(not(windows))]
+        publish(stage.path(), &out)?;
+        // The stage moved. Disarm cleanup of its old path.
         let _ = stage.keep();
         ExperimentBundle::open(out)
     }

@@ -78,8 +78,8 @@ parent and every ancestor must belong to the caller or root. Group- or
 world-writable directories must have the sticky bit set, as on a typical
 `/tmp`. Choose a trusted location with these permissions before attaching.
 
-On Windows the writer locks an empty staging directory and restricts access
-to the current user before creating the bundle inside it. The destination
+On Windows the writer creates a locked staging directory with access
+restricted to the current user from the start. The destination
 filesystem must support Windows access control lists.
 
 Publication requires a rename that refuses to replace an existing directory.

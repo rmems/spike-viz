@@ -2,42 +2,46 @@
 
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::path::{Path, PathBuf};
-use std::ptr::null_mut;
+use std::path::Path;
+use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Security::Authorization::{SetSecurityInfo, SE_FILE_OBJECT};
+use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
+use windows_sys::Wdk::Storage::FileSystem::{
+    NtCreateFile, FILE_CREATE, FILE_DELETE_ON_CLOSE, FILE_DIRECTORY_FILE,
+    FILE_SYNCHRONOUS_IO_NONALERT,
+};
+use windows_sys::Win32::Foundation::{RtlNtStatusToDosError, OBJ_CASE_INSENSITIVE, UNICODE_STRING};
 use windows_sys::Win32::Security::{
     AddAccessAllowedAceEx, GetTokenInformation, InitializeAcl, TokenUser, ACL_REVISION,
-    CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, OBJECT_INHERIT_ACE,
-    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_MAX_SID_SIZE,
-    TOKEN_QUERY, TOKEN_USER,
+    CONTAINER_INHERIT_ACE, OBJECT_INHERIT_ACE, SECURITY_DESCRIPTOR, SECURITY_MAX_SID_SIZE,
+    SE_DACL_PRESENT, SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ALL_ACCESS, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    READ_CONTROL, WRITE_DAC, WRITE_OWNER,
+    DELETE, FILE_ALL_ACCESS, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, READ_CONTROL, SYNCHRONIZE,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
-/// Keep the empty wrapper open without delete sharing through publication.
-/// The bundle directory is created only after the wrapper is private.
-pub(super) fn prepare(wrapper: &Path) -> io::Result<(File, PathBuf)> {
-    let guard = OpenOptions::new()
-        .access_mode(FILE_LIST_DIRECTORY | READ_CONTROL | WRITE_DAC | WRITE_OWNER)
+/// Create and lock the wrapper in one operation. Only the kernel cleans it
+/// up on close, after the inner stage has moved or been removed.
+pub(super) fn create_wrapper(parent: &Path) -> io::Result<(File, tempfile::NamedTempFile<File>)> {
+    let root = OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(wrapper)?;
-    let info = guard.metadata()?;
-    if !info.is_dir() || info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err(io::Error::other("expected a staging directory"));
-    }
-    require_persistent_acls(&guard)?;
-    restrict_to_caller(&guard)?;
-    let bundle = wrapper.join("bundle");
-    std::fs::create_dir(&bundle)?;
-    Ok((guard, bundle))
+        .open(parent)?;
+    require_persistent_acls(&root)?;
+    let wrapper = tempfile::Builder::new()
+        .disable_cleanup(true)
+        .make_in(parent, |path| {
+            create_private_dir(&root, path.file_name().expect("generated temporary name"))
+        })?;
+    // Keep the parent pinned while the writer uses the wrapper path.
+    Ok((root, wrapper))
 }
 
 fn require_persistent_acls(dir: &File) -> io::Result<()> {
@@ -70,7 +74,7 @@ fn require_persistent_acls(dir: &File) -> io::Result<()> {
     Ok(())
 }
 
-fn restrict_to_caller(dir: &File) -> io::Result<()> {
+fn create_private_dir(root: &File, name: &std::ffi::OsStr) -> io::Result<File> {
     let mut token = null_mut();
     // SAFETY: OpenProcessToken returns a new handle on success. OwnedHandle
     // takes sole responsibility for closing it.
@@ -85,7 +89,7 @@ fn restrict_to_caller(dir: &File) -> io::Result<()> {
     let mut user = [0usize; 32];
     let mut length = 0;
     // SAFETY: the buffer and byte count match. The returned SID points into
-    // user, which stays live and unmoved through SetSecurityInfo.
+    // user, which stays live and unmoved through directory creation.
     let sid = unsafe {
         if GetTokenInformation(
             token.as_raw_handle(),
@@ -105,7 +109,7 @@ fn restrict_to_caller(dir: &File) -> io::Result<()> {
     let acl = storage.as_mut_ptr().cast();
     // SAFETY: the ACL APIs check the supplied capacity. The handle, SID and
     // ACL remain valid for the duration of the synchronous calls.
-    let result = unsafe {
+    unsafe {
         if InitializeAcl(acl, std::mem::size_of_val(&storage) as u32, ACL_REVISION) == 0
             || AddAccessAllowedAceEx(
                 acl,
@@ -117,26 +121,70 @@ fn restrict_to_caller(dir: &File) -> io::Result<()> {
         {
             return Err(io::Error::last_os_error());
         }
-        SetSecurityInfo(
-            dir.as_raw_handle(),
-            SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION
-                | DACL_SECURITY_INFORMATION
-                | PROTECTED_DACL_SECURITY_INFORMATION,
-            sid,
-            null_mut(),
-            acl,
-            null_mut(),
+    }
+    let descriptor = SECURITY_DESCRIPTOR {
+        Revision: windows_sys::Win32::System::SystemServices::SECURITY_DESCRIPTOR_REVISION as u8,
+        Control: SE_DACL_PRESENT | SE_DACL_PROTECTED,
+        Owner: sid,
+        Dacl: acl,
+        ..Default::default()
+    };
+    // SAFETY: the absolute descriptor borrows the token and ACL buffers
+    // above, both live through the synchronous creation call.
+    unsafe { create_locked(root, name, &descriptor) }
+}
+
+unsafe fn create_locked(
+    root: &File,
+    name: &std::ffi::OsStr,
+    descriptor: &SECURITY_DESCRIPTOR,
+) -> io::Result<File> {
+    let mut units: Vec<_> = name.encode_wide().collect();
+    let size = u16::try_from(std::mem::size_of_val(units.as_slice()))
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "temporary name too long"))?;
+    let name = UNICODE_STRING {
+        Length: size,
+        MaximumLength: size,
+        Buffer: units.as_mut_ptr(),
+    };
+    let attrs = OBJECT_ATTRIBUTES {
+        Length: std::mem::size_of::<OBJECT_ATTRIBUTES>() as u32,
+        Attributes: OBJ_CASE_INSENSITIVE,
+        RootDirectory: root.as_raw_handle(),
+        ObjectName: &name,
+        SecurityDescriptor: descriptor,
+        ..Default::default()
+    };
+    let mut handle = null_mut();
+    let mut status = IO_STATUS_BLOCK::default();
+    // SAFETY: all input structures and buffers remain live until return.
+    // FILE_CREATE never opens an existing entry. No delete sharing is granted.
+    let result = unsafe {
+        NtCreateFile(
+            &mut handle,
+            FILE_LIST_DIRECTORY | READ_CONTROL | DELETE | SYNCHRONIZE,
+            &attrs,
+            &mut status,
+            null(),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            FILE_CREATE,
+            FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_DELETE_ON_CLOSE,
+            null(),
+            0,
         )
     };
-    if result != 0 {
-        return Err(io::Error::from_raw_os_error(result as i32));
+    if result < 0 {
+        // SAFETY: converts a status value without dereferencing any pointers.
+        return Err(io::Error::from_raw_os_error(
+            unsafe { RtlNtStatusToDosError(result) } as i32,
+        ));
     }
-    Ok(())
+    // SAFETY: success transferred a newly created directory handle to us.
+    Ok(unsafe { File::from_raw_handle(handle) })
 }
 
 pub(super) fn publish(stage: &Path, out: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
 
     fn wide(path: &Path) -> io::Result<Vec<u16>> {
@@ -162,8 +210,8 @@ pub(super) fn publish(stage: &Path, out: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use windows_sys::Win32::Foundation::LocalFree;
-    use windows_sys::Win32::Security::Authorization::GetSecurityInfo;
-    use windows_sys::Win32::Security::{GetSecurityDescriptorControl, SE_DACL_PROTECTED};
+    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{GetSecurityDescriptorControl, DACL_SECURITY_INFORMATION};
 
     fn check_acl(file: &File, protected: bool) {
         let mut descriptor = null_mut();
@@ -200,16 +248,16 @@ mod tests {
     #[test]
     fn wrapper_is_locked_and_only_its_private_access_rule_is_inherited() {
         let scratch = tempfile::tempdir().unwrap();
-        let wrapper = scratch.path().join("stage");
-        std::fs::create_dir(&wrapper).unwrap();
-        let (guard, bundle) = prepare(&wrapper).unwrap();
-        check_acl(&guard, true);
-        let payload = bundle.join("sample");
+        let (_root, guard) = create_wrapper(scratch.path()).unwrap();
+        let wrapper = guard.path().to_owned();
+        check_acl(guard.as_file(), true);
+        let bundle = tempfile::tempdir_in(&wrapper).unwrap();
+        let payload = bundle.path().join("sample");
         std::fs::write(&payload, b"").unwrap();
         check_acl(&File::open(payload).unwrap(), false);
-        let renamed = scratch.path().join("renamed");
-        assert!(std::fs::rename(&wrapper, &renamed).is_err());
+        assert!(std::fs::rename(&wrapper, scratch.path().join("renamed")).is_err());
+        drop(bundle);
         drop(guard);
-        std::fs::rename(wrapper, renamed).unwrap();
+        assert!(!wrapper.exists());
     }
 }
