@@ -210,6 +210,27 @@ mod inspect {
         assert!(!dst.join("duplicate").exists());
     }
 
+    #[test]
+    fn attach_returns_the_published_bundle_with_readable_channels() {
+        use spike_viz_core::checkpoint::CheckpointReport;
+        let scratch = tempfile::tempdir().unwrap();
+        let out = scratch.path().join("attached");
+        let root = common::repo_root();
+        let source = ExperimentBundle::open(root.join("fixtures/neuromod/lif")).unwrap();
+        let path = root.join("fixtures/engram-parser/dense.gguf");
+        let report = CheckpointReport::inspect(path.to_str().unwrap()).unwrap();
+        let copy = report.attach(&source, &out).unwrap();
+        assert_eq!(copy.root(), out.canonicalize().unwrap());
+        assert_eq!(
+            &copy.load_document("checkpoint").unwrap(),
+            report.document()
+        );
+        assert_eq!(
+            copy.load_spike_events("spikes").unwrap(),
+            source.load_spike_events("spikes").unwrap()
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn attachment_publishes_beyond_max_path() {

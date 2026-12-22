@@ -246,6 +246,20 @@ mod tests {
     }
 
     #[test]
+    fn staging_parent_handle_keeps_its_ancestor_in_place() {
+        let scratch = tempfile::tempdir().unwrap();
+        let ancestor = scratch.path().join("ancestor");
+        let parent = ancestor.join("parent");
+        std::fs::create_dir_all(&parent).unwrap();
+        let (root, guard) = create_wrapper(&parent).unwrap();
+        let renamed = scratch.path().join("renamed");
+        assert!(std::fs::rename(&ancestor, &renamed).is_err());
+        drop(guard);
+        drop(root);
+        std::fs::rename(ancestor, renamed).unwrap();
+    }
+
+    #[test]
     fn wrapper_is_locked_and_only_its_private_access_rule_is_inherited() {
         let scratch = tempfile::tempdir().unwrap();
         let (_root, guard) = create_wrapper(scratch.path()).unwrap();

@@ -151,18 +151,25 @@ impl BundleBuilder {
         let stage = private_stage(wrapper.path())?;
         #[cfg(not(windows))]
         let stage = private_stage(&parent)?;
-        let copy = self.write(stage.path())?;
+        let mut copy = self.write(stage.path())?;
         copy.validate_payloads()?;
         publish(stage.path(), &out)?;
         // The stage moved. Disarm cleanup of its old path.
         let _ = stage.keep();
-        ExperimentBundle::open(out)
+        // The manifest was validated before publication. Do not report a
+        // committed attachment as a failed write by reopening it afterwards.
+        copy.root = out;
+        Ok(copy)
     }
 
     /// Keep original payload bytes for checkpoint attachment. In particular,
     /// the rendering reader narrows float64 amplitudes to float32. Validate
     /// the staged copies before publishing them instead of re-encoding them.
     fn copy_channels_from(&mut self, bundle: &ExperimentBundle) -> Result<(), BundleError> {
+        let root = std::sync::Arc::new(cap_std::fs::Dir::open_ambient_dir(
+            bundle.root(),
+            cap_std::ambient_authority(),
+        )?);
         for (id, channel) in &bundle.manifest.channels {
             let spec = ChannelSpec {
                 kind: channel.kind.clone(),
@@ -178,9 +185,16 @@ impl BundleBuilder {
                     let kind = kind.expect("supported layout");
                     self.check_channel(id, &spec, kind)?;
                     *path = payload_path(id, kind);
-                    let source = bundle.payload(id, kind)?;
-                    self.channels
-                        .insert(id.clone(), (spec, Payload::Copy { source, layout }));
+                    let resolved = bundle.payload(id, kind)?;
+                    let source = resolved.strip_prefix(bundle.root()).map_err(|_| {
+                        BundleError::Invalid(format!("channel {id:?} is outside the bundle"))
+                    })?;
+                    let payload = Payload::Copy {
+                        root: root.clone(),
+                        source: source.to_owned(),
+                        layout,
+                    };
+                    self.channels.insert(id.clone(), (spec, payload));
                 }
                 ChannelLayout::Unsupported { reason, .. } => {
                     return Err(BundleError::ChannelUnsupported {

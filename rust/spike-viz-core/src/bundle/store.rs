@@ -221,6 +221,7 @@ enum Payload {
     Document(Value),
     #[cfg(feature = "engram-parser")]
     Copy {
+        root: std::sync::Arc<cap_std::fs::Dir>,
         source: PathBuf,
         layout: ChannelLayout,
     },
@@ -446,13 +447,16 @@ impl BundleBuilder {
             let path = dir.join(relative);
             match payload {
                 #[cfg(feature = "engram-parser")]
-                Payload::Copy { source, .. } => {
-                    // On Windows create the file under the private staging ACL
-                    // instead of copying a source file's security descriptor.
-                    #[cfg(windows)]
-                    io::copy(&mut File::open(source)?, &mut File::create_new(&path)?)?;
-                    #[cfg(not(windows))]
-                    fs::copy(source, &path)?;
+                Payload::Copy { root, source, .. } => {
+                    // Constrain resolution at open time and read only through
+                    // that handle. New files inherit the private stage ACL.
+                    let mut input = root.open(source)?.into_std();
+                    if !input.metadata()?.is_file() {
+                        return Err(BundleError::Invalid(format!(
+                            "channel {id:?} payload is not a regular file"
+                        )));
+                    }
+                    io::copy(&mut input, &mut File::create_new(&path)?)?;
                 }
                 Payload::Events(events) => write_events(&path, events)?,
                 Payload::Series(series) => write_series(&path, series)?,

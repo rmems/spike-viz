@@ -69,8 +69,10 @@ publishing a partial digest.
 ## Experiment bundles
 
 `--attach <BUNDLE_DIR> <NEW_DIR>` copies the original channel payloads byte
-for byte, preserving float64 spike amplitudes. It validates the copy in a
-temporary directory beside the destination, then publishes the entire bundle
+for byte, preserving float64 spike amplitudes. Keep the input experiment
+unchanged during attachment. The writer opens payloads relative to the
+source directory handle and validates the copy in a temporary directory
+beside the destination. It then publishes the entire bundle
 with one rename. Choose a path outside the source bundle with an existing,
 writable parent. The destination must not exist, even as an empty directory.
 On Unix the staged and published directory is owner-only. The resolved
