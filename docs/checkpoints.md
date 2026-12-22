@@ -78,8 +78,12 @@ parent and every ancestor must belong to the caller or root. Group- or
 world-writable directories must have the sticky bit set, as on a typical
 `/tmp`. Choose a trusted location with these permissions before attaching.
 
-Publication requires a rename that refuses to replace an existing directory. Attachment
-supports Windows, Linux, Android and Apple platforms and fails if the
+On Windows the writer locks an empty staging directory and restricts access
+to the current user before creating the bundle inside it. The destination
+filesystem must support Windows access control lists.
+
+Publication requires a rename that refuses to replace an existing directory.
+Attachment supports Windows, Linux, Android and Apple platforms. It fails if the
 filesystem cannot provide this guarantee. If interrupted before publication,
 retry with the same destination.
 Unknown manifest fields, unsupported layouts and conflicting producer or

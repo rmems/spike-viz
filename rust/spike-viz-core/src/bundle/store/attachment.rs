@@ -53,28 +53,9 @@ fn publish(stage: &Path, out: &Path) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-fn publish(stage: &Path, out: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
-
-    fn wide(path: &Path) -> io::Result<Vec<u16>> {
-        let mut units: Vec<_> = path.as_os_str().encode_wide().collect();
-        if units.contains(&0) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"));
-        }
-        units.push(0);
-        Ok(units)
-    }
-
-    let from = wide(stage)?;
-    let to = wide(out)?;
-    // SAFETY: both NUL-terminated UTF-16 buffers live through the call.
-    // Zero flags prohibit replacement and cross-volume copying.
-    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
+mod windows;
+#[cfg(windows)]
+use windows::publish;
 
 #[cfg(not(any(
     windows,
@@ -150,10 +131,17 @@ impl BundleBuilder {
         let out = parent.join(name);
         self.copy_channels_from(source)?;
         let stage = private_stage(&parent)?;
-        let copy = self.write(stage.path())?;
+        #[cfg(windows)]
+        let (_guard, bundle_dir) = windows::prepare(stage.path())?;
+        #[cfg(not(windows))]
+        let bundle_dir = stage.path().to_owned();
+
+        let copy = self.write(&bundle_dir)?;
         copy.validate_payloads()?;
-        publish(stage.path(), &out)?;
-        // Disarm cleanup of the old name now that the directory has moved.
+        publish(&bundle_dir, &out)?;
+        // Windows keeps the locked wrapper until publication completes.
+        // On Unix the stage itself moved, so disarm cleanup of its old path.
+        #[cfg(not(windows))]
         let _ = stage.keep();
         ExperimentBundle::open(out)
     }

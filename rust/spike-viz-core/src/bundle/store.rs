@@ -447,6 +447,11 @@ impl BundleBuilder {
             match payload {
                 #[cfg(feature = "engram-parser")]
                 Payload::Copy { source, .. } => {
+                    // On Windows create the file under the private staging ACL
+                    // instead of copying a source file's security descriptor.
+                    #[cfg(windows)]
+                    io::copy(&mut File::open(source)?, &mut File::create_new(&path)?)?;
+                    #[cfg(not(windows))]
                     fs::copy(source, &path)?;
                 }
                 Payload::Events(events) => write_events(&path, events)?,
