@@ -45,4 +45,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Rust core tests (CPU only; no CUDA required)
-        run: cargo test --workspace
+        run: cargo test --locked --workspace
+      - name: Verify the default dependency tree excludes engram-parser
+        run: |
+          cargo tree --locked --workspace > tree.txt
+          if grep -F 'engram-parser v' tree.txt; then exit 1; fi
+      - name: Rust core tests with GGUF and Safetensors inspection
+        run: cargo test --locked --workspace --features engram-parser

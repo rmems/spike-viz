@@ -293,10 +293,11 @@ an optional convenience on top of it.
    through disk.** Its output must be writable as a bundle and loadable
    without the feature, and its tests should compare against that round
    trip. A feature-gated path may never be the only way to get a channel.
-5. **Adapters never invent data.** They check their source against the
+5. **Adapters never invent data.** They check indexed data against the
    bundle's shared timebase and dimensions and fail loud on a mismatch.
-   They map unknown provenance to `null`, and they do not turn a field
-   without defined time semantics into a channel.
+   They map unknown provenance to `null`. Static documents such as the
+   [checkpoint inventory](checkpoints.md) use `time: "static"` and make
+   no claims about the experiment's timebase or neuron grid.
    `BundleBuilder::contribute` is all-or-nothing: if an adapter fails, the
    builder is left unchanged.
 

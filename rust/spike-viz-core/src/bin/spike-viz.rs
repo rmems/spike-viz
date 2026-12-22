@@ -30,6 +30,8 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(CliError::Usage(message)) => {
             eprintln!("error: {message}\n\n{USAGE}");
+            #[cfg(feature = "engram-parser")]
+            eprintln!("    spike-viz checkpoint <PATH> [--attach <BUNDLE_DIR> <NEW_DIR>]   (JSON to stdout)");
             ExitCode::from(2)
         }
         Err(CliError::Spike(err)) => {
@@ -47,6 +49,12 @@ enum CliError {
 impl From<spike_viz_core::SpikeIOError> for CliError {
     fn from(err: spike_viz_core::SpikeIOError) -> Self {
         CliError::Spike(err)
+    }
+}
+
+impl From<spike_viz_core::bundle::BundleError> for CliError {
+    fn from(err: spike_viz_core::bundle::BundleError) -> Self {
+        CliError::Spike(spike_viz_core::SpikeIOError::io(err.to_string()))
     }
 }
 
@@ -71,7 +79,48 @@ struct RenderArgs {
     scale: usize,
 }
 
+#[cfg(feature = "engram-parser")]
+fn checkpoint_report(args: &[String]) -> Result<(), CliError> {
+    use spike_viz_core::checkpoint::CheckpointReport;
+    use std::io::Write;
+
+    let (path, attachment) = match args {
+        [_, path] => (path, None),
+        [_, path, flag, src, dst] if flag == "--attach" => (path, Some((src, dst))),
+        _ => {
+            return Err(usage(
+                "expected checkpoint <PATH> [--attach <BUNDLE_DIR> <NEW_DIR>]",
+            ))
+        }
+    };
+    // open_checkpoint detects GGUF by magic even with a nonstandard suffix.
+    // Warn before calling it, without duplicating its format detection.
+    let info = std::fs::metadata(path)
+        .map_err(|err| std::io::Error::new(err.kind(), format!("{path:?}: {err}")))?;
+    if info.is_file() && info.len() >= 256 * 1024 * 1024 {
+        eprintln!(
+            "warning: large input ({} bytes). For GGUF, engram-parser 0.3.0 loads the entire \
+             file into memory for expert enumeration.",
+            info.len()
+        );
+    }
+    let report = CheckpointReport::inspect(path)?;
+    if let Some((src, dst)) = attachment {
+        let bundle = spike_viz_core::bundle::ExperimentBundle::open(src)?;
+        report.attach(&bundle, dst)?;
+    }
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer_pretty(&mut stdout, report.document())?;
+    writeln!(stdout)?;
+    stdout.flush()?;
+    Ok(())
+}
+
 fn run(args: &[String]) -> Result<(), CliError> {
+    #[cfg(feature = "engram-parser")]
+    if args.first().is_some_and(|arg| arg == "checkpoint") {
+        return checkpoint_report(args);
+    }
     if args.first().is_some_and(|arg| arg == "timeline") {
         let [_, dir, producers @ ..] = args else {
             return Err(usage("expected timeline <BUNDLE_DIR> <PRODUCER_ID>..."));
@@ -80,8 +129,7 @@ fn run(args: &[String]) -> Result<(), CliError> {
             return Err(usage("expected a producer ID"));
         }
         let svg = spike_viz_core::bundle::ExperimentBundle::open(dir)
-            .and_then(|bundle| spike_viz_core::timeline::render_timelines(&bundle, producers))
-            .map_err(|err| CliError::Spike(spike_viz_core::SpikeIOError::io(err.to_string())))?;
+            .and_then(|bundle| spike_viz_core::timeline::render_timelines(&bundle, producers))?;
         use std::io::Write;
         let mut stdout = std::io::stdout().lock();
         stdout.write_all(svg.as_bytes())?;

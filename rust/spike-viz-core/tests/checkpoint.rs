@@ -1,0 +1,251 @@
+//! Both builds must read the persisted document without opening its checkpoint.
+mod common;
+
+use serde_json::json;
+use spike_viz_core::bundle::{ExperimentBundle, TimeAxis};
+
+fn saved() -> ExperimentBundle {
+    ExperimentBundle::open(common::repo_root().join("fixtures/engram-parser/bundle")).unwrap()
+}
+
+#[test]
+fn persisted_checkpoint_is_static_and_readable_without_parser() {
+    let bundle = saved();
+    let channel = bundle.channel("checkpoint").unwrap();
+    assert_eq!(channel.layout.time_axis(), Some(TimeAxis::Static));
+    assert_eq!(channel.producer, "engram-parser");
+    assert_eq!(
+        bundle.manifest().producers["engram-parser"]
+            .version
+            .as_deref(),
+        Some("0.3.0")
+    );
+    let doc = bundle.load_document("checkpoint").unwrap();
+    for key in [
+        "timebase",
+        "dimensions",
+        "dt_seconds",
+        "n_steps",
+        "n_neurons",
+    ] {
+        assert!(doc.get(key).is_none());
+    }
+    assert_eq!(
+        doc["moe"]["expert_groups"][0]["weight_kinds"],
+        json!(["unknown"])
+    );
+    assert_eq!(doc["tensors"][0]["labels"], json!(["moe_expert_candidate"]));
+    assert_eq!(doc["tensors"][0]["dtype"], "F16");
+    assert_eq!(doc["tensors"][0]["packing/storage"], "unpacked");
+    assert_eq!(
+        doc["caption"]["sha256"],
+        "8dfb6511a11aec1cd405d4ce7a8499834383952be11d0331fa433e645aed6e69"
+    );
+}
+
+#[cfg(feature = "engram-parser")]
+mod inspect {
+    use super::*;
+    use serde_json::Value;
+    use std::fs;
+    use std::process::{Command, Output};
+
+    fn cli(path: &str) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_spike-viz"));
+        command
+            .current_dir(common::repo_root())
+            .args(["checkpoint", path]);
+        command
+    }
+
+    fn report(output: Output) -> Value {
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    #[test]
+    fn gguf_normalizes_shapes_and_orders_rows_by_name() {
+        let path = "fixtures/engram-parser/dense.gguf";
+        let output = cli(path).output().unwrap();
+        assert_eq!(output.stdout, cli(path).output().unwrap().stdout);
+        let doc = report(output);
+        assert_eq!(
+            doc["caption"],
+            json!({
+                "parser":"engram-parser", "version":"0.3.0", "path":path,
+                "format":"gguf", "files":["dense.gguf"], "index": null,
+                "sha256":"548063a1d6d8e4a8acc0449763eb54a3b4903eed932e3f8926d1eb464fab89bf"
+            })
+        );
+        assert_eq!(doc["metadata"]["llama.block_count"], 2);
+        assert_eq!(doc["metadata"]["general.architecture"], "llama");
+        assert_eq!(
+            doc["tensors"],
+            json!([
+                {"name":"blk.0.ffn_down.weight","shape":[2,32],"dtype":"Q8_0",
+                 "packing/storage":"packed","bytes":68,"source":"dense.gguf","labels":null},
+                {"name":"token_embd.weight","shape":[2,3],"dtype":"F32",
+                 "packing/storage":"unpacked","bytes":24,"source":"dense.gguf","labels":null}
+            ])
+        );
+        assert!(doc.get("moe").is_none());
+    }
+
+    #[test]
+    fn gguf_reports_only_enumerated_experts() {
+        let doc = report(cli("fixtures/engram-parser/experts.gguf").output().unwrap());
+        assert_eq!(
+            doc["caption"]["sha256"],
+            "e1a79497e1f784933394af8e5c048a0c4f0a1ffe006fddf9bf691ab685c857fa"
+        );
+        assert_eq!(
+            doc["moe"],
+            json!({"evidence":"list_experts","block_expert_pairs":[[0,0],[0,1],[0,2]]})
+        );
+        assert_eq!(doc["tensors"][0]["shape"], json!([3, 1, 32]));
+    }
+
+    #[test]
+    fn directory_and_index_hash_the_same_resolved_files() {
+        for path in [
+            "fixtures/engram-parser/sharded",
+            "fixtures/engram-parser/sharded/model.safetensors.index.json",
+        ] {
+            let doc = report(cli(path).output().unwrap());
+            assert_eq!(doc["caption"]["path"], path);
+            assert_eq!(doc["caption"]["format"], "safetensors");
+            assert_eq!(doc["caption"]["index"], "model.safetensors.index.json");
+            assert_eq!(
+                doc["caption"]["sha256"],
+                "d87e9af444c4d26fcd1450cf67b342496fb192189531b20c1c64577fb7bbe9e0"
+            );
+            assert_eq!(doc["metadata"]["index:total_size"], "4");
+            assert_eq!(doc["tensors"][0]["name"], "a.weight");
+            assert_eq!(doc["tensors"][1]["name"], "b.weight");
+            assert_eq!(doc["tensors"][0]["labels"], json!([]));
+            assert!(doc.get("moe").is_none());
+        }
+    }
+
+    #[test]
+    fn digest_tracks_index_and_each_shard_but_ignores_unreferenced_files() {
+        use std::io::Write;
+        let source = common::repo_root().join("fixtures/engram-parser/sharded");
+        let dir = common::temp_dir("checkpoint-hash");
+        let files = [
+            "model.safetensors.index.json",
+            "model-00001-of-00002.safetensors",
+            "model-00002-of-00002.safetensors",
+        ];
+        for name in files {
+            fs::copy(source.join(name), dir.join(name)).unwrap();
+        }
+        let digest =
+            || report(cli(dir.to_str().unwrap()).output().unwrap())["caption"]["sha256"].clone();
+        let original = digest();
+        fs::copy(source.join(files[1]), dir.join("unreferenced.safetensors")).unwrap();
+        assert_eq!(digest(), original);
+        for name in files {
+            let path = dir.join(name);
+            if name == files[0] {
+                fs::OpenOptions::new()
+                    .append(true)
+                    .open(&path)
+                    .unwrap()
+                    .write_all(b" ")
+                    .unwrap();
+            } else {
+                let mut bytes = fs::read(&path).unwrap();
+                *bytes.last_mut().unwrap() ^= 1;
+                fs::write(&path, bytes).unwrap();
+            }
+            assert_ne!(digest(), original, "{name}");
+            fs::copy(source.join(name), path).unwrap();
+        }
+    }
+
+    #[test]
+    fn attach_preserves_experiment_and_matches_feature_off_fixture() {
+        let src = "fixtures/neuromod/lif";
+        let original = ExperimentBundle::open(common::repo_root().join(src)).unwrap();
+        let dst = common::temp_dir("checkpoint").join("attached");
+        if dst.exists() {
+            fs::remove_dir_all(&dst).unwrap();
+        }
+        let path = "fixtures/engram-parser/experts.safetensors";
+        let doc = report(
+            cli(path)
+                .args(["--attach", src])
+                .arg(&dst)
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(doc, report(cli(path).output().unwrap()));
+        assert_eq!(doc["moe"]["evidence"], "safetensors manifest candidates");
+        assert_eq!(doc, saved().load_document("checkpoint").unwrap());
+        let attached = ExperimentBundle::open(&dst).unwrap();
+        assert_eq!(attached.load_document("checkpoint").unwrap(), doc);
+        assert_eq!(attached.manifest(), saved().manifest());
+        assert_eq!(attached.timebase(), original.timebase());
+        assert_eq!(attached.dimensions(), original.dimensions());
+        assert_eq!(
+            attached.load_series("modulators").unwrap(),
+            original.load_series("modulators").unwrap()
+        );
+        assert_eq!(
+            attached.load_spike_events("spikes").unwrap(),
+            original.load_spike_events("spikes").unwrap()
+        );
+        assert!(original.channel("checkpoint").is_none());
+        let duplicate = cli(path)
+            .arg("--attach")
+            .arg(&dst)
+            .arg(dst.join("duplicate"))
+            .output()
+            .unwrap();
+        assert!(!duplicate.status.success());
+        assert!(!dst.join("duplicate").exists());
+    }
+
+    #[test]
+    fn missing_malformed_and_incomplete_inputs_fail_without_a_report() {
+        let dir = common::temp_dir("invalid-checkpoint");
+        for name in ["broken.gguf", "broken.safetensors"] {
+            fs::write(dir.join(name), b"truncated").unwrap();
+        }
+        let index = "model.safetensors.index.json";
+        fs::copy(
+            common::repo_root()
+                .join("fixtures/engram-parser/sharded")
+                .join(index),
+            dir.join(index),
+        )
+        .unwrap();
+        for name in ["missing.gguf", "broken.gguf", "broken.safetensors", index] {
+            let output = cli(dir.join(name).to_str().unwrap()).output().unwrap();
+            assert!(!output.status.success(), "{name}");
+            assert!(output.stdout.is_empty());
+            assert!(!output.stderr.is_empty());
+        }
+    }
+
+    #[test]
+    fn large_input_warns_before_format_detection() {
+        // Unsupported suffix and no magic so the parser never allocates the file.
+        let path = common::temp_dir("large-checkpoint").join("invalid.bin");
+        fs::File::create(&path)
+            .unwrap()
+            .set_len(256 * 1024 * 1024)
+            .unwrap();
+        let output = cli(path.to_str().unwrap()).output().unwrap();
+        fs::remove_file(path).unwrap();
+        assert!(!output.status.success());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.starts_with("warning: large input"));
+        assert!(stderr.contains("GGUF"));
+    }
+}

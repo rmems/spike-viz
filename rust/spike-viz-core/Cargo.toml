@@ -8,7 +8,13 @@ repository.workspace = true
 # The charter rules out publish automation; this crate is not for crates.io.
 publish = false
 
+[features]
+default = []
+engram-parser = ["dep:engram-parser", "dep:sha2"]
+
 [dependencies]
+engram-parser = { version = "=0.3.0", optional = true, default-features = false, features = ["safetensors"] }
+sha2 = { version = "0.10", optional = true }
 npyz = { version = "0.8", features = ["npz"] }
 png = "0.17"
 serde = { version = "1", features = ["derive"] }

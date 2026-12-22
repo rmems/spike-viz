@@ -18,9 +18,9 @@ use super::BundleError;
 /// schema, and whatever it contributes can be written to disk and read back
 /// without the adapter.
 ///
-/// Implementations must check that their data matches the builder's shared
-/// timebase (`dt_seconds` **and** convention) and dimensions and fail loud
-/// otherwise. Call adapters through
+/// Static documents such as checkpoint inventories make no time or grid claims.
+/// For indexed data, implementations must reject mismatches with the builder's
+/// shared timebase (`dt_seconds` **and** convention) or dimensions. Call adapters through
 /// [`BundleBuilder::contribute`], which rolls back a failed contribution.
 pub trait BundleAdapter {
     fn contribute(&self, bundle: &mut BundleBuilder) -> Result<(), BundleError>;
