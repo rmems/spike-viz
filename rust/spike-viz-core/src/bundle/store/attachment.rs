@@ -1,8 +1,7 @@
 //! Lossless, staged attachment of a checkpoint to an existing experiment.
 
 use super::{
-    payload_path, prepare_output_dir, BundleBuilder, BundleError, ChannelLayout, ChannelSpec,
-    ExperimentBundle, Payload, BUNDLE_MANIFEST_FILE, CHANNEL_DIR,
+    payload_path, BundleBuilder, BundleError, ChannelLayout, ChannelSpec, ExperimentBundle, Payload,
 };
 use std::fs;
 use std::path::Path;
@@ -54,28 +53,18 @@ impl BundleBuilder {
                 "attachment destination must be outside the source bundle".into(),
             ));
         }
-        if existing {
-            prepare_output_dir(&out)?;
+        if existing || out.is_symlink() {
+            return Err(BundleError::Invalid(
+                "attachment destination must not already exist".into(),
+            ));
         }
         self.copy_channels_from(source)?;
         let stage = tempfile::tempdir_in(parent)?;
         let copy = self.write(stage.path())?;
         copy.validate_payloads()?;
-        if existing {
-            // Windows cannot rename a directory over an existing empty one.
-            // Keep that directory and publish the manifest last.
-            let channels = stage.path().join(CHANNEL_DIR);
-            fs::rename(&channels, out.join(CHANNEL_DIR))?;
-            if let Err(err) = fs::rename(
-                stage.path().join(BUNDLE_MANIFEST_FILE),
-                out.join(BUNDLE_MANIFEST_FILE),
-            ) {
-                fs::rename(out.join(CHANNEL_DIR), channels)?;
-                return Err(err.into());
-            }
-        } else {
-            fs::rename(stage.path(), &out)?;
-        }
+        // Publish channels and manifest together, including on Windows where
+        // rename cannot replace an existing empty directory.
+        fs::rename(stage.path(), &out)?;
         ExperimentBundle::open(out)
     }
 

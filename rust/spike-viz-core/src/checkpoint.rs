@@ -66,6 +66,7 @@ impl CheckpointReport {
     }
 
     /// Write a new bundle with the same experiment and one additional document.
+    /// The destination must be a new path outside the source with an existing parent.
     /// Refuse to rewrite a manifest if the writer would lose unknown fields.
     pub fn attach(
         &self,

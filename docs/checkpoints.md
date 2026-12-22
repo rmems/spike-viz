@@ -66,8 +66,10 @@ inspected shards, inspection fails to avoid publishing a partial digest.
 
 `--attach <BUNDLE_DIR> <NEW_DIR>` copies the original channel payloads byte
 for byte, preserving float64 spike amplitudes. It validates the copy in a
-temporary directory beside the destination before publishing it. Choose an
-absent or empty directory outside the source bundle with a writable parent.
+temporary directory beside the destination, then publishes the entire bundle
+with one rename. Choose a path outside the source bundle with an existing,
+writable parent. The destination must not exist, even as an empty directory.
+If interrupted before publication, retry with the same destination.
 Unknown manifest fields, unsupported layouts and conflicting producer or
 channel IDs fail the copy.
 To attach a different checkpoint, start from the original experiment.

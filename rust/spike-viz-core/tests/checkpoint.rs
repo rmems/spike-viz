@@ -211,6 +211,20 @@ mod inspect {
     }
 
     #[test]
+    fn attachment_rejects_an_existing_empty_destination_without_writing() {
+        let scratch = tempfile::tempdir().unwrap();
+        let output = cli("fixtures/engram-parser/dense.gguf")
+            .args(["--attach", "fixtures/neuromod/lif"])
+            .arg(scratch.path())
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("must not already exist"));
+        assert!(scratch.path().read_dir().unwrap().next().is_none());
+    }
+
+    #[test]
     fn attachment_rejects_destinations_inside_the_source_before_copying() {
         let scratch = tempfile::tempdir().unwrap();
         let src = scratch.path().join("source");
@@ -307,13 +321,10 @@ mod inspect {
         };
 
         // Bounds checks still apply to the copied bytes, even after earlier
-        // payloads have been staged. Both kinds of destination remain usable.
+        // payloads have been staged. Retry at the same path after repair.
         write_events(i64::MAX);
         assert!(!attach().status.success());
         assert!(!dst.exists());
-        fs::create_dir(&dst).unwrap();
-        assert!(!attach().status.success());
-        assert!(dst.read_dir().unwrap().next().is_none());
 
         write_events(0);
         let original = fs::read(&spikes).unwrap();
