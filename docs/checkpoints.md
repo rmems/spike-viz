@@ -73,8 +73,12 @@ for byte, preserving float64 spike amplitudes. It validates the copy in a
 temporary directory beside the destination, then publishes the entire bundle
 with one rename. Choose a path outside the source bundle with an existing,
 writable parent. The destination must not exist, even as an empty directory.
-On Unix the staged and published directory is owner-only. Publication
-requires a rename that refuses to replace an existing directory. Attachment
+On Unix the staged and published directory is owner-only. The resolved
+parent and every ancestor must belong to the caller or root. Group- or
+world-writable directories must have the sticky bit set, as on a typical
+`/tmp`. Choose a trusted location with these permissions before attaching.
+
+Publication requires a rename that refuses to replace an existing directory. Attachment
 supports Windows, Linux, Android and Apple platforms and fails if the
 filesystem cannot provide this guarantee. If interrupted before publication,
 retry with the same destination.

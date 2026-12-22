@@ -6,11 +6,37 @@ use super::{
 use std::io;
 use std::path::Path;
 
+// The writer reopens paths by name. Check the canonical path from the root
+// down so an untrusted user cannot replace a parent or the stage itself.
+// Sticky directories protect entries owned by the caller or root.
+#[cfg(unix)]
+fn check_staging_parent(parent: &Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    let caller = rustix::process::geteuid().as_raw();
+    let mut dir = std::path::PathBuf::new();
+    for component in parent.components() {
+        dir.push(component);
+        let info = dir.symlink_metadata()?;
+        let trusted_owner = info.uid() == caller || info.uid() == 0;
+        let shared_writes = info.mode() & 0o022 != 0;
+        let sticky = info.mode() & 0o1000 != 0;
+        if !info.is_dir() || !trusted_owner || (shared_writes && !sticky) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("untrusted checkpoint attachment parent: {}", dir.display()),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn private_stage(parent: &Path) -> io::Result<tempfile::TempDir> {
     let builder = &mut tempfile::Builder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        check_staging_parent(parent)?;
         // Set the mode at creation, before writing any experiment bytes.
         builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
@@ -173,10 +199,36 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn shared_ancestors_require_sticky_protection_before_staging() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().canonicalize().unwrap();
+        let shared = root.join("shared");
+        let parent = shared.join("private");
+        std::fs::create_dir_all(&parent).unwrap();
+        let set_mode = |dir: &Path, mode| {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set_mode(&root, 0o700);
+        set_mode(&parent, 0o700);
+        set_mode(&shared, 0o770);
+        for dir in [&shared, &parent] {
+            let err = private_stage(dir).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        }
+        assert!(parent.read_dir().unwrap().next().is_none());
+        set_mode(&shared, 0o1770);
+        let stage = private_stage(&parent).unwrap();
+        assert!(stage.path().is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn stage_is_private_before_writing() {
         use std::os::unix::fs::PermissionsExt;
         let parent = tempfile::tempdir().unwrap();
-        let stage = private_stage(parent.path()).unwrap();
+        let stage = private_stage(&parent.path().canonicalize().unwrap()).unwrap();
         let permissions = stage.path().metadata().unwrap().permissions();
         assert_eq!(permissions.mode() & 0o777, 0o700);
     }
@@ -185,7 +237,7 @@ mod tests {
     fn publish_refuses_an_empty_directory_created_after_staging() {
         let parent = tempfile::tempdir().unwrap();
         let out = parent.path().join("out");
-        let stage = private_stage(parent.path()).unwrap();
+        let stage = private_stage(&parent.path().canonicalize().unwrap()).unwrap();
         std::fs::write(stage.path().join("bundle.json"), b"{}").unwrap();
         std::fs::create_dir(&out).unwrap();
 
