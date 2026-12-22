@@ -150,6 +150,18 @@ fn metadata_value(value: &MetadataValue) -> Value {
     }
 }
 
+fn storage_label(dtype: &TensorDType, native: &str, safetensors: bool) -> &'static str {
+    if dtype.is_packed() {
+        "packed"
+    } else if dtype.element_size().is_some()
+        || (safetensors && engram_parser::safetensors::dtype_size_bytes(native).is_some())
+    {
+        "unpacked"
+    } else {
+        "unknown"
+    }
+}
+
 fn inventory(checkpoint: &AnyCheckpoint) -> Vec<Value> {
     let labels: BTreeMap<_, _> = checkpoint
         .as_safetensors()
@@ -162,12 +174,11 @@ fn inventory(checkpoint: &AnyCheckpoint) -> Vec<Value> {
     tensors
         .into_iter()
         .map(|tensor| {
-            let packing = match &tensor.dtype {
-                TensorDType::Other(_) => "unknown",
-                dtype if dtype.is_packed() => "packed",
-                dtype if dtype.element_size().is_some() => "unpacked",
-                _ => "unknown",
-            };
+            let packing = storage_label(
+                &tensor.dtype,
+                &tensor.native_dtype,
+                checkpoint.as_safetensors().is_some(),
+            );
             json!({
                 "name": tensor.name,
                 "shape": tensor.shape.dims(),
@@ -296,6 +307,18 @@ fn hash_file(hash: &mut Sha256, root: &Path, name: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn storage_uses_native_safetensors_width_for_unnormalized_types() {
+        // Native labels from engram-parser 0.3.0's
+        // accepts_current_additional_safetensors_dtypes fixture.
+        for native in ["F8_E8M0", "C64"] {
+            let dtype = TensorDType::Other(native.into());
+            assert_eq!(storage_label(&dtype, native, true), "unpacked");
+            assert_eq!(storage_label(&dtype, native, false), "unknown");
+        }
+        assert_eq!(storage_label(&TensorDType::U4, "U4", true), "packed");
+    }
 
     fn fixture_layout(name: &str) -> engram_parser::GgufLayout {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/engram-parser");

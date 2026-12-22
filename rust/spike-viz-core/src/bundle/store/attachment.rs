@@ -6,6 +6,21 @@ use super::{
 use std::io;
 use std::path::Path;
 
+// Canonical paths can differ for a bind mount of the same directory.
+#[cfg(unix)]
+fn aliases_source(parent: &Path, source: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+
+    let source = source.metadata()?;
+    for ancestor in parent.ancestors() {
+        let info = ancestor.metadata()?;
+        if (info.dev(), info.ino()) == (source.dev(), source.ino()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 // The writer reopens paths by name. Check the canonical path from the root
 // down so an untrusted user cannot replace a parent or the stage itself.
 // Sticky directories protect entries owned by the caller or root.
@@ -85,6 +100,39 @@ fn publish(_stage: &Path, _out: &Path) -> io::Result<()> {
     ))
 }
 
+// Both the source and staged copy go through ExperimentBundle::open with
+// the same strict reader in both builds. Use isolated raw JSON fragments
+// only here: enabling raw_value or arbitrary_precision on serde_json itself
+// changes how Value interprets objects with reserved-looking keys.
+fn write_attachment_manifest(
+    path: &Path,
+    generated: &serde_json::Value,
+    original: &str,
+) -> Result<(), BundleError> {
+    use serde_json_lenient::value::{to_raw_value, RawValue};
+    type Fields = std::collections::BTreeMap<String, Box<RawValue>>;
+    fn fields(text: &str) -> io::Result<Fields> {
+        serde_json_lenient::from_str(text).map_err(io::Error::other)
+    }
+
+    let mut source = fields(original)?;
+    let mut output = fields(&serde_json::to_string_pretty(generated).map_err(io::Error::from)?)?;
+    if let Some(extensions) = source.remove("extensions") {
+        output.insert("extensions".into(), extensions);
+    }
+    // Attachment adds a new producer without modifying any source producer.
+    let mut producers = fields(output["producers"].get())?;
+    producers.extend(fields(source["producers"].get())?);
+    output.insert(
+        "producers".into(),
+        to_raw_value(&producers).map_err(io::Error::other)?,
+    );
+    let mut bytes = serde_json_lenient::to_vec_pretty(&output).map_err(io::Error::other)?;
+    bytes.push(b'\n');
+    std::fs::write(path, bytes)?;
+    Ok(())
+}
+
 impl ExperimentBundle {
     fn validate_payloads(&self) -> Result<(), BundleError> {
         for (id, channel) in &self.manifest.channels {
@@ -128,9 +176,11 @@ impl BundleBuilder {
         // On Windows canonicalize also supplies the extended-length drive or
         // UNC prefix. Build both paths under this same resolved parent.
         let parent = parent.canonicalize()?;
-        if parent.starts_with(source.root())
-            || (existing && out.canonicalize()?.starts_with(source.root()))
-        {
+        let inside = parent.starts_with(source.root())
+            || (existing && out.canonicalize()?.starts_with(source.root()));
+        #[cfg(unix)]
+        let inside = inside || aliases_source(&parent, source.root())?;
+        if inside {
             return Err(BundleError::Invalid(
                 "attachment destination must be outside the source bundle".into(),
             ));
@@ -151,7 +201,9 @@ impl BundleBuilder {
         let stage = private_stage(wrapper.path())?;
         #[cfg(not(windows))]
         let stage = private_stage(&parent)?;
-        let mut copy = self.write(stage.path())?;
+        let mut copy = self.write_with_manifest(stage.path(), |path, generated| {
+            write_attachment_manifest(path, generated, &source.raw_manifest)
+        })?;
         copy.validate_payloads()?;
         publish(stage.path(), &out)?;
         // The stage moved. Disarm cleanup of its old path.
@@ -211,6 +263,19 @@ impl BundleBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn source_identity_is_checked_through_aliases_and_ancestors() {
+        let scratch = tempfile::tempdir().unwrap();
+        let source = scratch.path().join("source");
+        std::fs::create_dir_all(source.join("child")).unwrap();
+        let alias = scratch.path().join("alias");
+        std::os::unix::fs::symlink(&source, &alias).unwrap();
+        assert!(aliases_source(&alias, &source).unwrap());
+        assert!(aliases_source(&alias.join("child"), &source).unwrap());
+        assert!(!aliases_source(scratch.path(), &source).unwrap());
+    }
 
     #[cfg(unix)]
     #[test]

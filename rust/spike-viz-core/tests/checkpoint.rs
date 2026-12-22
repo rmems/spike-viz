@@ -43,6 +43,32 @@ fn persisted_checkpoint_is_static_and_readable_without_parser() {
     );
 }
 
+#[test]
+fn opaque_manifest_values_follow_the_same_rules_in_both_builds() {
+    let dir = common::temp_dir("opaque-manifest");
+    let fixture = common::repo_root().join("fixtures/neuromod/lif/bundle.json");
+    let text = std::fs::read_to_string(fixture).unwrap();
+    let path = dir.join("bundle.json");
+    let object = r#"{"$serde_json::private::Number":"123"}"#;
+    let manifest = text.replace(
+        r#""extensions": {}"#,
+        &format!(r#""extensions": {{"sample": {object}}}"#),
+    );
+    std::fs::write(&path, manifest).unwrap();
+    let bundle = ExperimentBundle::open(&dir).unwrap();
+    assert_eq!(
+        bundle.manifest().extensions["sample"]["$serde_json::private::Number"],
+        "123"
+    );
+    for invalid in [
+        text.replace("0.001", "1e999"),
+        text.replace(r#""extensions": {}"#, r#""extensions": {"sample": 1e400}"#),
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        assert!(ExperimentBundle::open(&dir).is_err());
+    }
+}
+
 #[cfg(feature = "engram-parser")]
 mod inspect {
     use super::*;
@@ -255,16 +281,6 @@ mod inspect {
     }
 
     #[test]
-    fn bundle_rejects_out_of_range_time_even_with_precise_json_numbers() {
-        let scratch = tempfile::tempdir().unwrap();
-        let path = common::repo_root().join("fixtures/neuromod/lif/bundle.json");
-        let manifest = fs::read_to_string(path).unwrap().replace("0.001", "1e999");
-        fs::write(scratch.path().join("bundle.json"), manifest).unwrap();
-        let err = ExperimentBundle::open(scratch.path()).unwrap_err();
-        assert!(err.to_string().contains("dt_seconds"));
-    }
-
-    #[test]
     fn attachment_preserves_large_numbers_in_opaque_metadata() {
         let scratch = tempfile::tempdir().unwrap();
         let src = scratch.path().join("experiment");
@@ -280,7 +296,7 @@ mod inspect {
             .unwrap()
             .replace(
                 r#""extensions": {}"#,
-                r#""extensions": {"sample": 18446744073709551617}"#,
+                r#""extensions": {"sample": 18446744073709551617, "nested": {"$serde_json::private::Number": "123"}}"#,
             )
             .replace(
                 r#""lif": {"#,
@@ -294,6 +310,13 @@ mod inspect {
                 .arg(&dst)
                 .output()
                 .unwrap(),
+        );
+        let copy = ExperimentBundle::open(&dst).unwrap();
+        let original = ExperimentBundle::open(&src).unwrap();
+        assert_eq!(copy.manifest().extensions, original.manifest().extensions);
+        assert_eq!(
+            copy.manifest().extensions["nested"]["$serde_json::private::Number"],
+            "123"
         );
         let saved = fs::read_to_string(dst.join("bundle.json")).unwrap();
         assert!(saved.contains("18446744073709551617"));

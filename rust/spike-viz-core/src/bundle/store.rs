@@ -37,6 +37,10 @@ const CHANNEL_DIR: &str = "channels";
 pub struct ExperimentBundle {
     root: PathBuf,
     manifest: BundleManifest,
+    // Retain the exact validated input for lossless attachment, without
+    // reopening a potentially changed manifest later.
+    #[cfg(feature = "engram-parser")]
+    raw_manifest: std::sync::Arc<str>,
 }
 
 impl ExperimentBundle {
@@ -68,7 +72,12 @@ impl ExperimentBundle {
         })?;
         let manifest = BundleManifest::from_json(&value)
             .map_err(|e| e.context(&manifest_path.display().to_string()))?;
-        Ok(Self { root, manifest })
+        Ok(Self {
+            root,
+            manifest,
+            #[cfg(feature = "engram-parser")]
+            raw_manifest: text.into(),
+        })
     }
 
     /// Resolved bundle directory.
@@ -428,7 +437,14 @@ impl BundleBuilder {
     /// directory that opens as a bundle. Output is deterministic (sorted
     /// keys, fixed archive timestamps).
     pub fn write<P: AsRef<Path>>(&self, dir: P) -> Result<ExperimentBundle, BundleError> {
-        let dir = dir.as_ref();
+        self.write_with_manifest(dir.as_ref(), write_json)
+    }
+
+    fn write_with_manifest(
+        &self,
+        dir: &Path,
+        write_manifest: impl FnOnce(&Path, &Value) -> Result<(), BundleError>,
+    ) -> Result<ExperimentBundle, BundleError> {
         if self.producers.is_empty() {
             return Err(BundleError::Invalid(
                 "a bundle needs at least one producer".to_string(),
@@ -463,7 +479,7 @@ impl BundleBuilder {
                 Payload::Document(document) => write_json(&path, document)?,
             }
         }
-        write_json(&dir.join(BUNDLE_MANIFEST_FILE), &manifest.to_json())?;
+        write_manifest(&dir.join(BUNDLE_MANIFEST_FILE), &manifest.to_json())?;
         ExperimentBundle::open(dir)
     }
 

@@ -72,7 +72,9 @@ publishing a partial digest.
 for byte, preserving float64 spike amplitudes. Keep the input experiment
 unchanged during attachment. The writer opens payloads relative to the
 source directory handle and validates the copy in a temporary directory
-beside the destination. It then publishes the entire bundle
+beside the destination. It preserves original producer records and extensions
+as raw JSON, including numeric precision. Both builds validate the manifest
+with the same reader. The writer publishes the entire bundle
 with one rename. Choose a path outside the source bundle with an existing,
 writable parent. The destination must not exist, even as an empty directory.
 On Unix the staged and published directory is owner-only. The resolved
