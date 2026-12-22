@@ -273,18 +273,26 @@ mod inspect {
         use std::os::unix::ffi::OsStrExt;
         let scratch = tempfile::tempdir().unwrap();
         let name = std::ffi::OsStr::from_bytes(b"shard-\xff.safetensors");
-        fs::copy(
+        let shard = scratch.path().join(name);
+        let copied = fs::copy(
             common::repo_root().join("fixtures/engram-parser/experts.safetensors"),
-            scratch.path().join(name),
-        )
-        .unwrap();
+            &shard,
+        );
+        // APFS can reject an invalid byte sequence at creation. On volumes
+        // that accept it, exercise the parser preflight and name collision.
+        #[cfg(target_os = "macos")]
+        if let Err(err) = &copied {
+            assert_eq!(
+                err.raw_os_error(),
+                Some(rustix::io::Errno::ILSEQ.raw_os_error())
+            );
+            assert!(scratch.path().read_dir().unwrap().next().is_none());
+            return;
+        }
+        copied.unwrap();
         // The display name already exists, so checking after the parser
         // resolves its paths would be too late to detect the ambiguity.
-        fs::copy(
-            scratch.path().join(name),
-            scratch.path().join("shard-\u{fffd}.safetensors"),
-        )
-        .unwrap();
+        fs::copy(&shard, scratch.path().join("shard-\u{fffd}.safetensors")).unwrap();
         let output = cli(scratch.path().to_str().unwrap()).output().unwrap();
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
