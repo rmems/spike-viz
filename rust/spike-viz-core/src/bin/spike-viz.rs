@@ -34,6 +34,11 @@ fn main() -> ExitCode {
             eprintln!("    spike-viz checkpoint <PATH> [--attach <BUNDLE_DIR> <NEW_DIR>]   (JSON to stdout)");
             ExitCode::from(2)
         }
+        #[cfg(feature = "engram-parser")]
+        Err(CliError::Published { path, error }) => {
+            eprintln!("error: bundle published at {path}, but checkpoint report delivery to stdout failed: {error}");
+            ExitCode::from(3)
+        }
         Err(CliError::Spike(err)) => {
             eprintln!("error: {err}");
             ExitCode::FAILURE
@@ -44,6 +49,11 @@ fn main() -> ExitCode {
 enum CliError {
     Usage(String),
     Spike(spike_viz_core::SpikeIOError),
+    #[cfg(feature = "engram-parser")]
+    Published {
+        path: String,
+        error: std::io::Error,
+    },
 }
 
 impl From<spike_viz_core::SpikeIOError> for CliError {
@@ -82,7 +92,6 @@ struct RenderArgs {
 #[cfg(feature = "engram-parser")]
 fn checkpoint_report(args: &[String]) -> Result<(), CliError> {
     use spike_viz_core::checkpoint::CheckpointReport;
-    use std::io::Write;
 
     let (path, attachment) = match args {
         [_, path] => (path, None),
@@ -109,11 +118,23 @@ fn checkpoint_report(args: &[String]) -> Result<(), CliError> {
         let bundle = spike_viz_core::bundle::ExperimentBundle::open(src)?;
         report.attach(&bundle, dst)?;
     }
+    write_checkpoint_json(report.document()).map_err(|error| match attachment {
+        Some((_, dst)) => CliError::Published {
+            path: dst.clone(),
+            error,
+        },
+        None => error.into(),
+    })
+}
+
+#[cfg(feature = "engram-parser")]
+fn write_checkpoint_json(document: &serde_json::Value) -> std::io::Result<()> {
+    use std::io::Write;
+
     let mut stdout = std::io::stdout().lock();
-    serde_json::to_writer_pretty(&mut stdout, report.document())?;
+    serde_json::to_writer_pretty(&mut stdout, document)?;
     writeln!(stdout)?;
-    stdout.flush()?;
-    Ok(())
+    stdout.flush()
 }
 
 fn run(args: &[String]) -> Result<(), CliError> {

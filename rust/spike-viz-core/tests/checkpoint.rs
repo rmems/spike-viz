@@ -211,6 +211,30 @@ mod inspect {
     }
 
     #[test]
+    fn closed_stdout_reports_the_published_bundle() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dst = scratch.path().join("published");
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = cli("fixtures/engram-parser/dense.gguf")
+            .args(["--attach", "fixtures/neuromod/lif"])
+            .arg(&dst)
+            .stdout(writer)
+            .output()
+            .unwrap();
+        let message = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(3), "{message}");
+        assert!(message.contains(dst.to_str().unwrap()));
+        assert!(message.contains("stdout"));
+        let bundle = ExperimentBundle::open(dst).unwrap();
+        let saved = bundle.load_document("checkpoint").unwrap();
+        assert_eq!(
+            saved,
+            report(cli("fixtures/engram-parser/dense.gguf").output().unwrap())
+        );
+    }
+
+    #[test]
     fn attach_returns_the_published_bundle_with_readable_channels() {
         use spike_viz_core::checkpoint::CheckpointReport;
         let scratch = tempfile::tempdir().unwrap();

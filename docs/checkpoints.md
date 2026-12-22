@@ -89,6 +89,11 @@ Publication requires a rename that refuses to replace an existing directory.
 Attachment supports Windows, Linux, Android and macOS. It fails if the
 filesystem cannot provide this guarantee. If interrupted before publication,
 retry with the same destination.
+
+If the CLI publishes the bundle but cannot write or flush the report to
+stdout, it exits with status 3 and prints the published path to stderr.
+Read the saved `checkpoint` document there instead of retrying the attachment.
+
 Unknown manifest fields, unsupported layouts and conflicting producer or
 channel IDs fail the copy.
 To attach a different checkpoint, start from the original experiment.
