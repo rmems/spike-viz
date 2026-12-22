@@ -3,8 +3,65 @@
 use super::{
     payload_path, BundleBuilder, BundleError, ChannelLayout, ChannelSpec, ExperimentBundle, Payload,
 };
-use std::fs;
+use std::io;
 use std::path::Path;
+
+fn private_stage(parent: &Path) -> io::Result<tempfile::TempDir> {
+    let builder = &mut tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Set the mode at creation, before writing any experiment bytes.
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir_in(parent)
+}
+
+// The early existence check is only a diagnostic. A destination created
+// during validation must also be rejected by the rename itself.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+fn publish(stage: &Path, out: &Path) -> io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    renameat_with(CWD, stage, CWD, out, RenameFlags::NOREPLACE)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn publish(stage: &Path, out: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+
+    fn wide(path: &Path) -> io::Result<Vec<u16>> {
+        let mut units: Vec<_> = path.as_os_str().encode_wide().collect();
+        if units.contains(&0) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"));
+        }
+        units.push(0);
+        Ok(units)
+    }
+
+    let from = wide(stage)?;
+    let to = wide(out)?;
+    // SAFETY: both NUL-terminated UTF-16 buffers live through the call.
+    // Zero flags prohibit replacement and cross-volume copying.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(
+    windows,
+    target_os = "linux",
+    target_os = "android",
+    target_vendor = "apple"
+)))]
+fn publish(_stage: &Path, _out: &Path) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "checkpoint attachment requires a no-replace directory rename",
+    ))
+}
 
 impl ExperimentBundle {
     fn validate_payloads(&self) -> Result<(), BundleError> {
@@ -59,12 +116,12 @@ impl BundleBuilder {
             ));
         }
         self.copy_channels_from(source)?;
-        let stage = tempfile::tempdir_in(parent)?;
+        let stage = private_stage(parent)?;
         let copy = self.write(stage.path())?;
         copy.validate_payloads()?;
-        // Publish channels and manifest together, including on Windows where
-        // rename cannot replace an existing empty directory.
-        fs::rename(stage.path(), &out)?;
+        publish(stage.path(), &out)?;
+        // Disarm cleanup of the old name now that the directory has moved.
+        let _ = stage.keep();
         ExperimentBundle::open(out)
     }
 
@@ -100,5 +157,33 @@ impl BundleBuilder {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn stage_is_private_before_writing() {
+        use std::os::unix::fs::PermissionsExt;
+        let parent = tempfile::tempdir().unwrap();
+        let stage = private_stage(parent.path()).unwrap();
+        let permissions = stage.path().metadata().unwrap().permissions();
+        assert_eq!(permissions.mode() & 0o777, 0o700);
+    }
+
+    #[test]
+    fn publish_refuses_an_empty_directory_created_after_staging() {
+        let parent = tempfile::tempdir().unwrap();
+        let out = parent.path().join("out");
+        let stage = private_stage(parent.path()).unwrap();
+        std::fs::write(stage.path().join("bundle.json"), b"{}").unwrap();
+        std::fs::create_dir(&out).unwrap();
+
+        assert!(publish(stage.path(), &out).is_err());
+        assert!(stage.path().join("bundle.json").exists());
+        assert!(out.read_dir().unwrap().next().is_none());
     }
 }

@@ -70,7 +70,11 @@ for byte, preserving float64 spike amplitudes. It validates the copy in a
 temporary directory beside the destination, then publishes the entire bundle
 with one rename. Choose a path outside the source bundle with an existing,
 writable parent. The destination must not exist, even as an empty directory.
-If interrupted before publication, retry with the same destination.
+On Unix the staged and published directory is owner-only. Publication
+requires a rename that refuses to replace an existing directory. Attachment
+supports Windows, Linux, Android and Apple platforms and fails if the
+filesystem cannot provide this guarantee. If interrupted before publication,
+retry with the same destination.
 Unknown manifest fields, unsupported layouts and conflicting producer or
 channel IDs fail the copy.
 To attach a different checkpoint, start from the original experiment.

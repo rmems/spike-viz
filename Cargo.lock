@@ -653,12 +653,14 @@ dependencies = [
  "engram-parser",
  "npyz",
  "png",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "thiserror",
  "unicode-segmentation",
+ "windows-sys",
 ]
 
 [[package]]
