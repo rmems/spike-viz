@@ -76,42 +76,58 @@ const LEFT: usize = 80;
 const PLOT_WIDTH: usize = 1024;
 const BASE: usize = 384;
 const PLOT_HEIGHT: usize = 256;
+const BACKGROUND: Color = [15, 23, 39];
+const GRID: Color = [53, 70, 93];
 const INK: Color = [232, 239, 249];
 const MUTED: Color = [157, 177, 202];
 const CORAL: Color = [255, 112, 85];
 const BORDER: Color = [183, 75, 61];
 
-fn text(image: &mut [Color], x: usize, y: usize, label: &str, size: usize, color: Color) {
+fn text(image: &mut [Color], (x, y): (usize, usize), label: &str, size: usize, color: Color) {
     for (i, ch) in label.chars().enumerate() {
         let glyph = BASIC_FONTS.get(ch).expect("ASCII chart label");
         for (row, bits) in glyph.iter().enumerate() {
-            for col in 0..8 {
-                if bits & (1 << col) != 0 {
-                    for dy in 0..size {
-                        let start = (y + row * size + dy) * WIDTH + x + (8 * i + col) * size;
-                        image[start..start + size].fill(color);
-                    }
-                }
-            }
+            let origin = (x + 8 * i * size, y + row * size);
+            draw_glyph_row(image, origin, *bits, size, color);
         }
     }
+}
+
+fn draw_glyph_row(
+    image: &mut [Color],
+    (x, y): (usize, usize),
+    bits: u8,
+    size: usize,
+    color: Color,
+) {
+    for col in (0..8).filter(|col| bits & (1 << col) != 0) {
+        for dy in 0..size {
+            let start = (y + dy) * WIDTH + x + col * size;
+            image[start..start + size].fill(color);
+        }
+    }
+}
+
+fn bin_column(index: usize, n_bins: usize) -> usize {
+    // Validated bins are uniform and n_bins <= PLOT_WIDTH. Rounding their
+    // pixel boundaries with integer arithmetic guarantees at least one column.
+    LEFT + (index * PLOT_WIDTH + n_bins / 2) / n_bins
 }
 
 fn render(fixture: &Fixture, histogram: &Histogram) -> Result<Vec<u8>, Box<dyn Error>> {
     let bars = histogram.bars()?;
     let end = f64::from(histogram.max_walker) + 1.0;
     let peak = histogram.counts.iter().copied().max().unwrap_or(0);
-    let mut image = vec![[15, 23, 39]; WIDTH * HEIGHT];
-    text(&mut image, LEFT, 28, TITLE, 3, INK);
+    let mut image = vec![BACKGROUND; WIDTH * HEIGHT];
+    text(&mut image, (LEFT, 28), TITLE, 3, INK);
     text(
         &mut image,
-        WIDTH - LEFT - 13 * 16,
-        32,
+        (WIDTH - LEFT - 13 * 16, 32),
         "CPU / Fixture",
         2,
         CORAL,
     );
-    text(&mut image, LEFT, 88, Y_LABEL, 2, MUTED);
+    text(&mut image, (LEFT, 88), Y_LABEL, 2, MUTED);
 
     // The fixture panel must resolve one tick without rounding it down to zero.
     if peak > PLOT_HEIGHT as u64 {
@@ -123,18 +139,17 @@ fn render(fixture: &Fixture, histogram: &Histogram) -> Result<Vec<u8>, Box<dyn E
         let label = count.to_string();
         text(
             &mut image,
-            LEFT - 16 - label.len() * 16,
-            y - 8,
+            (LEFT - 16 - label.len() * 16, y - 8),
             &label,
             2,
             MUTED,
         );
-        image[y * WIDTH + LEFT..y * WIDTH + LEFT + PLOT_WIDTH].fill([53, 70, 93]);
+        image[y * WIDTH + LEFT..y * WIDTH + LEFT + PLOT_WIDTH].fill(GRID);
     }
     let position = |edge: f64| LEFT + (edge / end * PLOT_WIDTH as f64).round() as usize;
-    for bar in &bars {
-        let x0 = position(bar.left);
-        let x1 = position(bar.right);
+    for (i, bar) in bars.iter().enumerate() {
+        let x0 = bin_column(i, histogram.n_bins);
+        let x1 = bin_column(i + 1, histogram.n_bins);
         for y in BASE - height(bar.ticks)..BASE {
             let row = &mut image[y * WIDTH + x0..y * WIDTH + x1];
             row.fill(CORAL);
@@ -148,8 +163,7 @@ fn render(fixture: &Fixture, histogram: &Histogram) -> Result<Vec<u8>, Box<dyn E
         let label = edge.to_string();
         text(
             &mut image,
-            position(edge) - label.len() * 8,
-            BASE + 14,
+            (position(edge) - label.len() * 8, BASE + 14),
             &label,
             2,
             MUTED,
@@ -157,8 +171,7 @@ fn render(fixture: &Fixture, histogram: &Histogram) -> Result<Vec<u8>, Box<dyn E
     }
     text(
         &mut image,
-        (WIDTH - X_LABEL.len() * 16) / 2,
-        444,
+        ((WIDTH - X_LABEL.len() * 16) / 2, 444),
         X_LABEL,
         2,
         INK,

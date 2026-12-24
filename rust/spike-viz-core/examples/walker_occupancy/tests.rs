@@ -75,17 +75,37 @@ fn decoded_panels_preserve_bar_footprints_and_labels() {
             assert_eq!(bar["right"], case.edges[i + 1]);
             let x = |j: usize| 80 + (1024 * j + case.n_bins / 2) / case.n_bins;
             let top = 384 - 256 * count / peak.max(1);
-            for y in 128..384 {
-                for col in x(i)..x(i + 1) {
-                    let offset = 3 * (y * 1184 + col);
-                    let pixel = &pixels[offset..offset + 3];
-                    assert_eq!(
-                        pixel == CORAL || pixel == BORDER,
-                        y as u64 >= top,
-                        "bin {i} at ({col}, {y})"
-                    );
-                }
+            assert_bar_pixels(&pixels, x(i)..x(i + 1), top as usize);
+        }
+    }
+}
+
+fn assert_bar_pixels(pixels: &[u8], columns: std::ops::Range<usize>, top: usize) {
+    for y in 128..384 {
+        for col in columns.clone() {
+            let offset = 3 * (y * 1184 + col);
+            let pixel = &pixels[offset..offset + 3];
+            if y < top {
+                assert!(
+                    pixel == BACKGROUND || pixel == GRID,
+                    "empty at ({col}, {y})"
+                );
+                continue;
             }
+            let outline = col == columns.start || col + 1 == columns.end;
+            let expected = if outline { BORDER } else { CORAL };
+            assert_eq!(pixel, expected, "occupied at ({col}, {y})");
+        }
+    }
+}
+
+#[test]
+fn pixel_boundaries_give_each_supported_bin_at_least_one_column() {
+    for n_bins in 1..=PLOT_WIDTH {
+        assert_eq!(bin_column(0, n_bins), LEFT);
+        assert_eq!(bin_column(n_bins, n_bins), LEFT + PLOT_WIDTH);
+        for index in 0..n_bins {
+            assert!(bin_column(index, n_bins) < bin_column(index + 1, n_bins));
         }
     }
 }
