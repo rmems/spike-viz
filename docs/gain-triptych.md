@@ -94,6 +94,11 @@ and the same sine/ramp stimulus and rate config (50–400 Hz, range 0–1).
 The base commit **plus** the recorded patch identify the exporter; the SHA
 alone is not a claim that the stock upstream example supports gain arguments.
 
+Git checks out the exporter patch with LF line endings on every platform,
+including Windows with `core.autocrlf=true`. The generator hashes the raw
+patch bytes. The fixture tests verify that SHA-256 against each case's
+`meta.json` independently.
+
 The three directories are `fixtures/axon-encoder/rate/shared_sine_gain_{0,1,2}_v1`.
 Two independent generation runs reproduced all nine files byte-for-byte.
 The identity case's event arrays also match the existing `shared_sine_v1`
