@@ -101,9 +101,18 @@ independently.
 
 An existing checkout can retain its CRLF copy after pulling the attribute
 change. Check with `git ls-files --eol scripts/axon_gain_export.patch`.
-If it reports `w/crlf`, move the patch to a backup location outside the
-checkout to preserve any local edits. Then restore the tracked file with
-`git restore --worktree -- scripts/axon_gain_export.patch` and rerun the tests.
+From the repository root, hash the committed patch directly and compare the
+result with `exporter_patch_sha256` in each fixture's `meta.json`.
+
+```sh
+python -c "import hashlib, subprocess; patch = subprocess.check_output(['git', 'cat-file', 'blob', 'HEAD:scripts/axon_gain_export.patch']); print(hashlib.sha256(patch).hexdigest())"
+```
+
+Python reads the Git blob as bytes, so PowerShell and Git checkout settings
+cannot convert its line endings. This reads from `HEAD` and preserves staged
+and unstaged edits. To rerun the fixture tests on the committed revision,
+create a fresh detached worktree at an unused path with
+`git worktree add --detach ../spike-viz-digest-check HEAD` and run them there.
 
 The three directories are `fixtures/axon-encoder/rate/shared_sine_gain_{0,1,2}_v1`.
 Two independent generation runs reproduced all nine files byte-for-byte.
