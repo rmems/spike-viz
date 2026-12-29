@@ -232,7 +232,8 @@ def _assert_gain_export_patch_digest(repo: Path, case: Path) -> None:
     actual = meta.get("exporter_patch_sha256")
     assert actual == expected, (
         f"{case}/meta.json: exporter_patch_sha256 {actual!r} "
-        f"does not match {GAIN_EXPORT_PATCH} ({expected})"
+        f"does not match {GAIN_EXPORT_PATCH} ({expected}). "
+        "See docs/gain-triptych.md for checkout line endings."
     )
 
 

@@ -94,10 +94,16 @@ and the same sine/ramp stimulus and rate config (50–400 Hz, range 0–1).
 The base commit **plus** the recorded patch identify the exporter; the SHA
 alone is not a claim that the stock upstream example supports gain arguments.
 
-Git checks out the exporter patch with LF line endings on every platform,
-including Windows with `core.autocrlf=true`. The generator hashes the raw
-patch bytes. The fixture tests verify that SHA-256 against each case's
-`meta.json` independently.
+Git writes the exporter patch with LF line endings on checkout, including
+on Windows with `core.autocrlf=true`. The generator hashes the raw patch
+bytes. The fixture tests verify that SHA-256 against each case's `meta.json`
+independently.
+
+An existing checkout can retain its CRLF copy after pulling the attribute
+change. Check with `git ls-files --eol scripts/axon_gain_export.patch`.
+If it reports `w/crlf`, move the patch to a backup location outside the
+checkout to preserve any local edits. Then restore the tracked file with
+`git restore --worktree -- scripts/axon_gain_export.patch` and rerun the tests.
 
 The three directories are `fixtures/axon-encoder/rate/shared_sine_gain_{0,1,2}_v1`.
 Two independent generation runs reproduced all nine files byte-for-byte.
