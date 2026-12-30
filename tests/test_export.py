@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -14,6 +15,11 @@ from spike_viz.io import SpikeIOError
 REPO = Path(__file__).resolve().parents[1]
 GOLDEN = REPO / "fixtures" / "axon-encoder" / "rate" / "tiny_synthetic"
 FIXTURE_ROOT = REPO / "fixtures" / "axon-encoder"
+GAIN_EXPORT_PATCH = Path("scripts/axon_gain_export.patch")
+GAIN_CASES = tuple(
+    Path("fixtures/axon-encoder/rate") / f"shared_sine_gain_{gain}_v1"
+    for gain in (0, 1, 2)
+)
 GENERATED_CASES = sorted(
     p for p in FIXTURE_ROOT.glob("*/*") if (p / "meta.json").is_file()
 )
@@ -218,11 +224,49 @@ def test_generated_fixtures_use_absolute_ticks() -> None:
         assert int(case.events.t.max()) >= 11
 
 
+def _assert_gain_export_patch_digest(repo: Path, case: Path) -> None:
+    # .gitattributes keeps the checkout bytes identical to the LF Git blob
+    # even on Windows. Hash the same raw bytes as the fixture generator.
+    expected = hashlib.sha256((repo / GAIN_EXPORT_PATCH).read_bytes()).hexdigest()
+    meta = json.loads((repo / case / "meta.json").read_text(encoding="utf-8"))
+    actual = meta.get("exporter_patch_sha256")
+    assert actual == expected, (
+        f"{case}/meta.json: exporter_patch_sha256 {actual!r} "
+        f"does not match {GAIN_EXPORT_PATCH} ({expected}). "
+        "See docs/gain-triptych.md for checkout line endings."
+    )
+
+
+@pytest.mark.parametrize("case", GAIN_CASES, ids=[p.name for p in GAIN_CASES])
+def test_gain_fixture_pins_canonical_exporter_patch(case: Path) -> None:
+    _assert_gain_export_patch_digest(REPO, case)
+
+
+@pytest.mark.parametrize("change", ["one-byte-patch-mutation", "common-stale-digest"])
+def test_gain_fixture_patch_check_detects_drift(tmp_path: Path, change: str) -> None:
+    patch = (REPO / GAIN_EXPORT_PATCH).read_bytes()
+    if change == "one-byte-patch-mutation":
+        patch = bytes([patch[0] ^ 1]) + patch[1:]
+    patch_copy = tmp_path / GAIN_EXPORT_PATCH
+    patch_copy.parent.mkdir(parents=True)
+    patch_copy.write_bytes(patch)
+
+    for case in GAIN_CASES:
+        meta = json.loads((REPO / case / "meta.json").read_text(encoding="utf-8"))
+        if change == "common-stale-digest":
+            meta["exporter_patch_sha256"] = "0" * 64
+        meta_copy = tmp_path / case / "meta.json"
+        meta_copy.parent.mkdir(parents=True)
+        meta_copy.write_text(json.dumps(meta), encoding="utf-8")
+
+    # Every sibling must fail on its own, even when all three digests agree.
+    for case in GAIN_CASES:
+        with pytest.raises(AssertionError, match=rf"{case.name}.*exporter_patch_sha256"):
+            _assert_gain_export_patch_digest(tmp_path, case)
+
+
 def test_rate_gain_fixtures_are_same_stimulus_real_exports() -> None:
-    cases = [
-        load_axon_export(FIXTURE_ROOT / "rate" / f"shared_sine_gain_{gain}_v1")
-        for gain in (0, 1, 2)
-    ]
+    cases = [load_axon_export(REPO / case) for case in GAIN_CASES]
     reference = cases[1]
     for gain, case in enumerate(cases):
         assert case.meta["synthetic"] is False
